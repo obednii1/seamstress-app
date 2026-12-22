@@ -80,6 +80,57 @@ async function realApi() {
       check(error, 'Could not save the customer.');
       return data;
     },
+    async listStages() {
+      const { data, error } = await sb.from('order_stages')
+        .select('id, name, position, show_to_customer').order('position');
+      check(error, 'Could not load the stages.');
+      return data || [];
+    },
+    async listOrders(customerId) {
+      let q = sb.from('orders').select('id, customer_id, stage_id, garment, due_date, price, cloth_source, created_at');
+      if (customerId) q = q.eq('customer_id', customerId);
+      const { data, error } = await q.order('created_at', { ascending: false });
+      check(error, 'Could not load orders.');
+      return data || [];
+    },
+    async listBalances() {
+      const { data, error } = await sb.from('order_balances').select('order_id, paid, balance');
+      check(error, 'Could not load balances.');
+      return data || [];
+    },
+    async getOrder(id) {
+      const { data, error } = await sb.from('orders')
+        .select('id, customer_id, stage_id, garment, style_notes, cloth_source, cloth_received_at, cloth_amount, price, due_date, created_at')
+        .eq('id', id).maybeSingle();
+      check(error, 'Could not load this order.');
+      return data;
+    },
+    async addOrder(o) {
+      const { data, error } = await sb.from('orders').insert({
+        shop_id: shopId, customer_id: o.customer_id, stage_id: o.stage_id, garment: o.garment,
+        style_notes: o.style_notes || null, cloth_source: o.cloth_source,
+        cloth_received_at: o.cloth_received_at || null, cloth_amount: o.cloth_amount || null,
+        price: o.price, due_date: o.due_date || null
+      }).select('id').single();
+      check(error, 'Could not save the order.');
+      return data;
+    },
+    async updateOrder(id, patch) {
+      const { error } = await sb.from('orders').update(patch).eq('id', id);
+      check(error, 'Could not update the order.');
+    },
+    async listPayments(orderId) {
+      const { data, error } = await sb.from('payments')
+        .select('id, amount, method, kind, reference, paid_at').eq('order_id', orderId).order('paid_at');
+      check(error, 'Could not load payments.');
+      return data || [];
+    },
+    async addPayment(orderId, p) {
+      const { error } = await sb.from('payments').insert({
+        shop_id: shopId, order_id: orderId, amount: p.amount, method: p.method, kind: p.kind || 'payment', reference: p.reference || null
+      });
+      check(error, 'Could not record the payment.');
+    },
     async listSets(customerId) {
       const { data, error } = await sb.from('measurement_sets')
         .select('id, kind, unit, values, note, taken_at, created_at').eq('customer_id', customerId)
@@ -102,7 +153,8 @@ async function realApi() {
 ---------------------------------------------------------------- */
 function mockApi() {
   let user = null, shop = null, n = 0;
-  const customers = [], sets = [];
+  const customers = [], sets = [], orders = [], payments = [];
+  let stages = [];
   const wait = () => new Promise(r => setTimeout(r, 30));
   const id = () => 'mock-' + (++n);
   return {
@@ -116,7 +168,12 @@ function mockApi() {
     },
     async signOut() { user = null; },
     async getShop() { await wait(); return shop; },
-    async createShop(name) { await wait(); shop = { id: 's1', name }; return shop; },
+    async createShop(name) {
+      await wait(); shop = { id: 's1', name };
+      stages = ['Order received', 'Measurements confirmed', 'Cutting', 'Sewing', 'Fitting', 'Ready to collect', 'Collected']
+        .map((n, i) => ({ id: 'st' + (i + 1), name: n, position: i + 1, show_to_customer: true }));
+      return shop;
+    },
     async listCustomers() {
       await wait();
       return customers.slice().sort((a, b) => a.name.localeCompare(b.name));
@@ -127,6 +184,33 @@ function mockApi() {
       const row = { id: id(), name: c.name, phone: c.phone, gender: c.gender || null, location: c.location || null, created_at: new Date().toISOString() };
       customers.push(row);
       return row;
+    },
+    async listStages() { await wait(); return stages.slice(); },
+    async listOrders(cid) {
+      await wait();
+      return orders.filter(o => !cid || o.customer_id === cid).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    },
+    async listBalances() {
+      await wait();
+      return orders.map(o => {
+        const paid = payments.filter(p => p.order_id === o.id).reduce((t, p) => t + p.amount, 0);
+        return { order_id: o.id, paid, balance: o.price - paid };
+      });
+    },
+    async getOrder(oid) { await wait(); return orders.find(o => o.id === oid) || null; },
+    async addOrder(o) {
+      await wait();
+      const row = { id: id(), customer_id: o.customer_id, stage_id: o.stage_id, garment: o.garment, style_notes: o.style_notes || null,
+        cloth_source: o.cloth_source, cloth_received_at: o.cloth_received_at || null, cloth_amount: o.cloth_amount || null,
+        price: o.price, due_date: o.due_date || null, created_at: new Date(Date.now() + orders.length).toISOString() };
+      orders.push(row);
+      return { id: row.id };
+    },
+    async updateOrder(oid, patch) { await wait(); Object.assign(orders.find(o => o.id === oid), patch); },
+    async listPayments(oid) { await wait(); return payments.filter(p => p.order_id === oid); },
+    async addPayment(oid, p) {
+      await wait();
+      payments.push({ id: id(), order_id: oid, amount: p.amount, method: p.method, kind: p.kind || 'payment', reference: p.reference || null, paid_at: new Date().toISOString() });
     },
     async listSets(cid) {
       await wait();

@@ -1,8 +1,12 @@
 import { createApi } from './api.js';
-import { KINDS, GROUPS, groupFor } from './fields.js';
+import { KINDS, GROUPS, GARMENTS, groupFor, unusual } from './fields.js';
 
 const app = document.getElementById('app');
-const state = { user: null, shop: null, customers: [], newGender: '' };
+const state = { user: null, shop: null, customers: [], newGender: '', listMode: 'customers', showAll: false };
+let od = null;          // the order screen's working state
+let pay = { method: 'cash' };
+let cloth = 'customer';
+const counts = { active: 0, urgent: 0, overdue: 0 };   // numbers shown on the Orders tab
 let api;
 let ms = null;          // the measurement screen's working state
 let renderId = 0;       // stops an old, slow screen from drawing over a newer one
@@ -10,6 +14,82 @@ let renderId = 0;       // stops an old, slow screen from drawing over a newer o
 /* ---------- small helpers ---------- */
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const ICON = {
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+  ruler: '<path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/>',
+  users: '<path d="M16 20v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1"/><circle cx="9.5" cy="7.5" r="3.5"/><path d="M21 20v-1a4 4 0 0 0-3-3.9M16 4.2a3.5 3.5 0 0 1 0 6.6"/>',
+  userplus: '<path d="M16 20v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1"/><circle cx="9.5" cy="7.5" r="3.5"/><path d="M19 8v6M16 11h6"/>',
+  orders: '<path d="M9 4h6v3H9z"/><path d="M7 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-1M8 12h8M8 16h5"/>',
+  scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>',
+  cash: '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/>',
+  back: '<path d="M15 6l-6 6 6 6"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  next: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  login: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
+  pin: '<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+  tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V4a1 1 0 0 1 1-1h9l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="8" cy="8" r="1.4"/>',
+  note: '<path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4M8 12h8M8 16h6"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  shop: '<path d="M4 9 5.5 4h13L20 9"/><path d="M4 9a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0A2.7 2.7 0 0 0 20 9"/><path d="M5 12v8h14v-8"/>',
+  shirt: '<path d="M8 3 3 6l2 4 3-1v12h8V9l3 1 2-4-5-3a4 4 0 0 1-8 0z"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
+  warn: '<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.01"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>'
+};
+function ic(name, size) {
+  size = size || 20;
+  return '<svg class="i" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[name] + '</svg>';
+}
+
+const lab = (icon, text) => '<span class="fl">' + ic(icon, 16) + text + '</span>';
+const empty = (icon, text) => '<div class="empty">' + ic(icon, 40) + '<p>' + text + '</p></div>';
+const calm = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+
+// Errors appear right under the field they belong to, so nobody has to scroll to find them.
+let ferrN = 0;
+function clearField(el) {
+  if (el._ferr) { el._ferr.remove(); el._ferr = null; }
+  el.classList.remove('invalid', 'warn');
+  el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby');
+}
+function clearErrors(root) {
+  root.querySelectorAll('.invalid').forEach(clearField);
+  root.querySelectorAll('.ferr').forEach((n) => n.remove());
+  const g = root.querySelector('.err'); if (g) g.innerHTML = '';
+}
+function fieldErr(el, msg, warn) {
+  const box = document.createElement('div');
+  box.className = 'ferr' + (warn ? ' warn' : '');
+  box.id = 'ferr' + (++ferrN);
+  box.setAttribute('role', warn ? 'status' : 'alert');
+  box.innerHTML = ic(warn ? 'warn' : 'alert', 18) + '<span></span>';
+  box.lastChild.textContent = msg;
+  const host = el.closest('.field');
+  if (host) host.appendChild(box); else (el.closest('.mrow') || el).insertAdjacentElement('afterend', box);
+  el.classList.add('invalid'); if (warn) el.classList.add('warn');
+  el.setAttribute('aria-invalid', 'true'); el.setAttribute('aria-describedby', box.id);
+  el._ferr = box;
+}
+function showFirstError(root) {
+  const first = root.querySelector('.invalid');
+  if (!first) return;
+  first.scrollIntoView({ block: 'center', behavior: calm() });
+  try { first.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+}
+function generalErr(root, msg) {
+  const el = root.querySelector('.err'); if (!el) return;
+  el.innerHTML = ic('alert', 18) + '<span></span>'; el.lastChild.textContent = msg;
+  el.scrollIntoView({ block: 'center', behavior: calm() });
+}
 
 const GENDER_LABEL = { female: 'Female', male: 'Male', other: 'Other' };
 
@@ -31,6 +111,13 @@ function num(v) {
   return Number.isFinite(n) ? n : NaN;
 }
 
+const money = (n) => 'GH₵ ' + Number(n || 0).toLocaleString('en-GB',
+  { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const todayIso = () => new Date().toLocaleDateString('en-CA');
+const METHOD_LABEL = { cash: 'Cash', momo: 'MoMo', bank: 'Bank' };
+
+function alert_(ex) { console.error(ex); }
+
 function setBusy(form, busy) {
   form.querySelectorAll('button').forEach((b) => { b.disabled = busy; });
 }
@@ -42,8 +129,47 @@ function banner() {
 }
 
 function topbar() {
-  return banner() + '<div class="top"><div class="brand">' + esc(state.shop.name) +
-    '</div><button type="button" class="link-btn" data-action="signout">Sign out</button></div>';
+  return banner() + '<div class="top"><div class="brand">' + ic('scissors', 18) + esc(state.shop.name) +
+    '</div><button type="button" class="link-btn" data-action="signout">' + ic('logout', 18) + 'Sign out</button></div>';
+}
+
+function updateCounts(ctx) {
+  const soon = new Date(); soon.setDate(soon.getDate() + 3);
+  const limit = soon.toLocaleDateString('en-CA'), today = todayIso();
+  const lastId = ctx.last && ctx.last.id;
+  const live = ctx.orders.filter((o) => o.stage_id !== lastId);
+  counts.active = live.length;
+  counts.overdue = live.filter((o) => o.due_date && o.due_date < today).length;
+  counts.urgent = live.filter((o) => o.due_date && o.due_date <= limit).length;
+  // On a phone where the app is installed, this also puts the number on the app icon.
+  try { if (navigator.setAppBadge) { counts.urgent ? navigator.setAppBadge(counts.urgent) : navigator.clearAppBadge(); } } catch (e) { /* not supported */ }
+}
+
+// Bottom bar: Orders, a big New order button in the middle, Customers.
+function bottomNav(active) {
+  const n = counts.urgent || counts.active;
+  const label = counts.urgent ? n + ' overdue or due within 3 days' : n + ' in progress';
+  const b = n ? '<span class="nbadge' + (counts.urgent ? ' hot' : '') + '" aria-hidden="true">' + (n > 99 ? '99+' : n) + '</span><span class="sr"> (' + label + ')</span>' : '';
+  return '<nav class="nav" aria-label="Main">' +
+    '<a href="#/orders"' + (active === 'orders' ? ' class="on" aria-current="page"' : '') + '><span class="ico">' + ic('orders', 24) + b + '</span><span class="lbl">Orders</span></a>' +
+    '<a class="add" href="#/pick"><span class="plus">' + ic('plus', 28) + '</span><span class="lbl">New order</span></a>' +
+    '<a href="#/"' + (active === 'customers' ? ' class="on" aria-current="page"' : '') + '><span class="ico">' + ic('users', 24) + '</span><span class="lbl">Customers</span></a></nav>';
+}
+
+/* ---------- step tracker (Customer > Measure > Order > Making > Payment) ---------- */
+const STEPS = ['Customer', 'Measure', 'Order', 'Making', 'Payment'];
+// cur: 1 to 5 for the current step, or 6 when everything is finished. links: step number -> { href } or { go: element id }
+function stepper(cur, links) {
+  links = links || {};
+  return '<ol class="steps" aria-label="Steps for this customer">' + STEPS.map((label, i) => {
+    const n = i + 1, st = n < cur ? 'done' : n === cur ? 'cur' : '';
+    const inner = '<span class="n" aria-hidden="true">' + (n < cur ? '✓' : n) + '</span><span class="lbl">' + label + '</span>';
+    const l = links[n];
+    const body = l && l.href ? '<a class="st" href="' + esc(l.href) + '">' + inner + '</a>'
+      : l && l.go ? '<button type="button" class="st" data-action="goto" data-v="' + esc(l.go) + '">' + inner + '</button>'
+      : '<span class="st">' + inner + '</span>';
+    return '<li class="' + st + '"' + (n === cur ? ' aria-current="step"' : '') + '>' + body + '</li>';
+  }).join('') + '</ol>';
 }
 
 function errorView(message) {
@@ -54,53 +180,56 @@ function errorView(message) {
 function loginView() {
   show(banner() + '<form class="login" data-form="login" novalidate>' +
     '<div><div class="brand">Shop manager</div><h1>Sign in</h1></div>' +
-    '<label class="field">Email<input id="email" type="email" autocomplete="username" required></label>' +
-    '<label class="field">Password<input id="password" type="password" autocomplete="current-password" required></label>' +
+    '<label class="field">' + lab('mail', 'Email') + '<input id="email" type="email" autocomplete="username" required></label>' +
+    '<label class="field">' + lab('lock', 'Password') + '<input id="password" type="password" autocomplete="current-password" required></label>' +
     '<div class="err" id="err" role="alert"></div>' +
-    '<button class="btn primary block" type="submit">Sign in</button></form>');
+    '<button class="btn primary block" type="submit">' + ic('login', 20) + 'Sign in</button></form>');
 }
 
 function setupView() {
   show(banner() + '<form class="login" data-form="setup" novalidate>' +
     '<div><div class="brand">Welcome</div><h1>Name your shop</h1></div>' +
     '<p class="muted" style="margin:0">This is shown at the top of the app and on your customers’ tracking pages. You can change it later.</p>' +
-    '<label class="field">Shop name<input id="shopname" autocomplete="off" required></label>' +
+    '<label class="field">' + lab('shop', 'Shop name') + '<input id="shopname" autocomplete="off" required></label>' +
     '<div class="err" id="err" role="alert"></div>' +
-    '<button class="btn primary block" type="submit">Create my shop</button>' +
+    '<button class="btn primary block" type="submit">' + ic('shop', 20) + 'Create my shop</button>' +
     '<button class="link-btn" type="button" data-action="signout">Sign out</button></form>');
 }
 
 function customerItems(list) {
-  if (!list.length) return '<p class="muted center" style="padding:24px 0">' + (state.customers.length ? 'No customer matches that search.' : 'No customers yet. Tap New customer to add the first one.') + '</p>';
+  if (!list.length) return empty('users', state.customers.length ? 'No customer matches that search.' : 'No customers yet. Tap New customer to add the first one.');
   return list.map((c) =>
-    '<a class="item" href="#/c/' + esc(c.id) + '"><div><b>' + esc(c.name) + '</b><span>' + esc(c.phone) + '</span></div>' +
+    '<a class="item" href="#/c/' + esc(c.id) + (state.listMode === 'pick' ? '/order' : '') + '"><div><b>' + esc(c.name) + '</b><span>' + esc(c.phone) + '</span></div>' +
     (c.gender ? '<span class="tag">' + esc(GENDER_LABEL[c.gender] || '') + '</span>' : '') + '</a>').join('');
 }
 
 async function customersView(id) {
   show(topbar() + '<div class="page"><h1>Customers</h1><p class="muted">Loading…</p></div>');
-  try { state.customers = await api.listCustomers(); } catch (e) { if (id === renderId) errorView(e.message); return; }
+  try {
+    [state.customers] = await Promise.all([api.listCustomers(), loadOrders().catch(() => null)]);
+  } catch (e) { if (id === renderId) errorView(e.message); return; }
   if (id !== renderId) return;
-  show(topbar() + '<div class="page"><h1>Customers</h1>' +
-    '<label class="field"><span class="sr">Search customers</span><input id="q" type="search" placeholder="Search by name or phone" autocomplete="off"></label>' +
+  state.listMode = 'customers';
+  show(topbar() + '<div class="page has-nav"><div class="head"><h1>Customers</h1><a class="btn small" href="#/new">' + ic('userplus', 18) + 'New customer</a></div>' +
+    '<label class="field search"><span class="sr">Search customers</span>' + ic('search', 18) + '<input id="q" type="search" placeholder="Search by name or phone" autocomplete="off"></label>' +
     '<div class="list" id="list">' + customerItems(state.customers) + '</div></div>' +
-    '<a class="fab" href="#/new"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New customer</a>');
+    bottomNav('customers'));
 }
 
 function newCustomerView() {
   state.newGender = '';
   show(topbar() + '<form class="page" data-form="newcustomer" novalidate>' +
-    '<a class="link-btn" href="#/">← Cancel</a><h1>New customer</h1>' +
+    '<a class="link-btn" href="#/">' + ic('back', 18) + 'Cancel</a><h1>New customer</h1>' + stepper(1) +
     '<p class="muted" style="margin:0">Only name and phone are needed. The rest can wait.</p>' +
-    '<label class="field">Full name<input id="cname" autocomplete="off" required></label>' +
-    '<label class="field">Phone or WhatsApp<input id="cphone" type="tel" inputmode="tel" autocomplete="off" required></label>' +
-    '<div class="field">Gender<div class="chips" role="group" aria-label="Gender">' +
+    '<label class="field">' + lab('user', 'Full name') + '<input id="cname" autocomplete="off" required></label>' +
+    '<label class="field">' + lab('phone', 'Phone or WhatsApp') + '<input id="cphone" type="tel" inputmode="tel" autocomplete="off" required></label>' +
+    '<div class="field">' + lab('user', 'Gender') + '<div class="chips" role="group" aria-label="Gender">' +
     ['female', 'male', 'other'].map((g) => '<button type="button" class="chip sq" data-action="gender" data-v="' + g + '" aria-pressed="false">' + GENDER_LABEL[g] + '</button>').join('') +
     '</div><span class="small" style="font-weight:400">Picks which measurements show first. You can change it later.</span></div>' +
-    '<label class="field">Location (optional)<input id="cloc" autocomplete="off" placeholder="Area or town"></label>' +
+    '<label class="field">' + lab('pin', 'Location (optional)') + '<input id="cloc" autocomplete="off" placeholder="Area or town"></label>' +
     '<div class="err" id="err" role="alert"></div>' +
-    '<div class="bar"><button class="btn" type="submit" data-next="customer">Save</button>' +
-    '<button class="btn primary" type="submit" data-next="measure">Save and measure</button></div></form>');
+    '<div class="bar"><button class="btn" type="submit" data-next="customer">' + ic('check', 18) + 'Save</button>' +
+    '<button class="btn primary" type="submit" data-next="measure">' + ic('ruler', 18) + 'Save and measure</button></div></form>');
 }
 
 function setCard(s) {
@@ -115,19 +244,198 @@ function setCard(s) {
 
 async function customerView(id, cid) {
   show(topbar() + '<div class="page"><p class="muted">Loading…</p></div>');
-  let c, sets;
-  try { [c, sets] = await Promise.all([api.getCustomer(cid), api.listSets(cid)]); } catch (e) { if (id === renderId) errorView(e.message); return; }
+  let c, sets, ctx;
+  try { [c, sets, ctx] = await Promise.all([api.getCustomer(cid), api.listSets(cid), loadOrders(cid)]); } catch (e) { if (id === renderId) errorView(e.message); return; }
   if (id !== renderId) return;
-  if (!c) { show(topbar() + '<div class="page"><a class="link-btn" href="#/">← Customers</a><p>Customer not found.</p></div>'); return; }
+  if (!c) { show(topbar() + '<div class="page"><a class="link-btn" href="#/">' + ic('back', 18) + 'Customers</a><p>Customer not found.</p></div>'); return; }
   const wa = waNumber(c.phone);
-  show(topbar() + '<div class="page"><a class="link-btn" href="#/">← Customers</a>' +
+  const base = '#/c/' + esc(c.id);
+  show(topbar() + '<div class="page cust has-nav"><a class="link-btn back" href="#/">' + ic('back', 18) + 'Customers</a>' +
     '<div><h1>' + esc(c.name) + '</h1><div class="muted">' + esc(c.phone) +
     (c.location ? ' · ' + esc(c.location) : '') + (c.gender ? ' · ' + esc(GENDER_LABEL[c.gender] || '') : '') + '</div></div>' +
-    '<div class="row"><a class="btn primary" href="https://wa.me/' + esc(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' +
-    '<a class="btn" href="tel:' + esc(String(c.phone).replace(/[^\d+]/g, '')) + '">Call</a></div>' +
-    '<div style="display:flex;justify-content:space-between;align-items:center"><h2>Measurements</h2>' +
-    '<a class="link-btn" href="#/c/' + esc(c.id) + '/measure">New set</a></div>' +
-    (sets.length ? sets.map(setCard).join('') : '<p class="muted">No measurements yet.</p>') + '</div>');
+    '<a class="btn primary big block" href="' + base + '/order">' + ic('plus', 22) + 'New order</a>' +
+    '<div class="row"><a class="btn" href="https://wa.me/' + esc(wa) + '" target="_blank" rel="noopener">' + ic('chat', 18) + 'WhatsApp</a>' +
+    '<a class="btn" href="tel:' + esc(String(c.phone).replace(/[^\d+]/g, '')) + '">' + ic('phone', 18) + 'Call</a></div>' +
+    '<div class="sec"><h2>' + ic('scissors') + 'Orders' + (ctx.orders.length ? ' <span class="count">' + ctx.orders.length + '</span>' : '') + '</h2></div>' +
+    (ctx.orders.length ? '<div class="list">' + ctx.orders.map((o) => orderItem(o, ctx)).join('') + '</div>' : empty('orders', 'No orders yet.')) +
+    '<div class="sec"><h2>' + ic('ruler') + 'Measurements</h2><a class="btn small" href="' + base + '/measure">' + ic('plus', 16) + 'New set</a></div>' +
+    (sets.length ? sets.map(setCard).join('') : empty('ruler', 'No measurements yet.')) + '</div>' +
+    bottomNav('customers'));
+}
+
+
+/* ---------- orders ---------- */
+async function loadOrders(customerId) {
+  const [stages, orders, bals] = await Promise.all([api.listStages(), api.listOrders(customerId), api.listBalances()]);
+  const bm = {};
+  bals.forEach((b) => { bm[b.order_id] = { paid: Number(b.paid), balance: Number(b.balance) }; });
+  const ctx = { stages, orders, bm, last: stages[stages.length - 1] };
+  if (!customerId) updateCounts(ctx);
+  return ctx;
+}
+
+function orderItem(o, ctx, names) {
+  const st = ctx.stages.find((x) => x.id === o.stage_id);
+  const done = !!(st && ctx.last && st.id === ctx.last.id);
+  const b = ctx.bm[o.id] || { balance: Number(o.price) };
+  const overdue = !done && o.due_date && o.due_date < todayIso();
+  const title = names ? (names[o.customer_id] || 'Customer') : o.garment;
+  const sub = (names ? o.garment + ' · ' : '') + (st ? st.name : '');
+  return '<a class="item" href="#/o/' + esc(o.id) + '"><div><b>' + esc(title) + '</b><span>' + esc(sub) + '</span></div>' +
+    '<div class="right">' +
+    (o.due_date ? '<b class="' + (overdue ? 'late' : '') + '">' + (overdue ? 'Overdue · ' : 'Due ') + esc(fmtDate(o.due_date)) + '</b>' : '<span>No due date</span>') +
+    (b.balance > 0 ? '<span>' + esc(money(b.balance)) + ' owing</span>' : (done ? '' : '<span class="paid">Paid</span>')) + '</div></a>';
+}
+
+async function ordersView(id) {
+  show(topbar() + '<div class="page"><h1>Orders</h1><p class="muted">Loading…</p></div>');
+  let ctx, customers;
+  try { [ctx, customers] = await Promise.all([loadOrders(), api.listCustomers()]); } catch (e) { if (id === renderId) errorView(e.message); return; }
+  if (id !== renderId) return;
+  state.customers = customers;
+  const names = {};
+  customers.forEach((c) => { names[c.id] = c.name; });
+  const lastId = ctx.last && ctx.last.id;
+  let list = state.showAll ? ctx.orders.slice() : ctx.orders.filter((o) => o.stage_id !== lastId);
+  if (!state.showAll) list.sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || a.created_at.localeCompare(b.created_at));
+  show(topbar() + '<div class="page has-nav"><h1>Orders</h1>' +
+    (counts.urgent || counts.active ? '<p class="summary">' + (counts.overdue ? '<b class="late">' + counts.overdue + ' overdue</b> · ' : '') +
+      (counts.urgent - counts.overdue > 0 ? '<b class="soon">' + (counts.urgent - counts.overdue) + ' due within 3 days</b> · ' : '') + counts.active + ' in progress</p>' : '') +
+    '<div class="chips" role="group" aria-label="Show">' +
+    '<button type="button" class="chip' + (!state.showAll ? ' on' : '') + '" data-action="showall" data-v="0" aria-pressed="' + !state.showAll + '">In progress</button>' +
+    '<button type="button" class="chip' + (state.showAll ? ' on' : '') + '" data-action="showall" data-v="1" aria-pressed="' + state.showAll + '">All orders</button></div>' +
+    (list.length ? '<div class="list">' + list.map((o) => orderItem(o, ctx, names)).join('') + '</div>'
+      : empty('orders', ctx.orders.length ? 'Nothing in progress.' : 'No orders yet. Tap New order to add the first one.')) +
+    '</div>' + bottomNav('orders'));
+}
+
+async function pickView(id) {
+  show(topbar() + '<div class="page"><a class="link-btn" href="#/orders">' + ic('back', 18) + 'Orders</a><h1>Who is the order for?</h1><p class="muted">Loading…</p></div>');
+  try { state.customers = await api.listCustomers(); } catch (e) { if (id === renderId) errorView(e.message); return; }
+  if (id !== renderId) return;
+  state.listMode = 'pick';
+  show(topbar() + '<div class="page"><a class="link-btn" href="#/orders">' + ic('back', 18) + 'Orders</a><h1>Who is the order for?</h1>' +
+    '<label class="field search"><span class="sr">Search customers</span>' + ic('search', 18) + '<input id="q" type="search" placeholder="Search by name or phone" autocomplete="off"></label>' +
+    '<div class="list" id="list">' + customerItems(state.customers) + '</div>' +
+    '<a class="link-btn" href="#/new" style="align-self:flex-start">+ New customer</a></div>');
+}
+
+function methodChips() {
+  return '<div class="chips" role="group" aria-label="Payment method">' +
+    ['cash', 'momo', 'bank'].map((m) => '<button type="button" class="chip sq' + (pay.method === m ? ' on' : '') + '" data-action="method" data-v="' + m + '" aria-pressed="' + (pay.method === m) + '">' + METHOD_LABEL[m] + '</button>').join('') + '</div>';
+}
+
+async function newOrderStart(id, cid) {
+  show(topbar() + '<div class="page"><p class="muted">Loading…</p></div>');
+  let c, stages;
+  try { [c, stages] = await Promise.all([api.getCustomer(cid), api.listStages()]); } catch (e) { if (id === renderId) errorView(e.message); return; }
+  if (id !== renderId) return;
+  if (!c) { location.hash = '#/'; return; }
+  pay = { method: 'cash' }; cloth = 'customer';
+  const names = GARMENTS[groupFor(c.gender)];
+  show(topbar() + '<form class="page" data-form="neworder" novalidate>' +
+    '<a class="link-btn" href="#/c/' + esc(c.id) + '">' + ic('back', 18) + '' + esc(c.name) + '</a><h1>New order</h1>' +
+    stepper(3, { 1: { href: '#/c/' + c.id }, 2: { href: '#/c/' + c.id + '/measure' } }) +
+    '<div class="field">' + lab('shirt', 'What is she making?') + '<div class="chips scroll" role="group" aria-label="Garment">' +
+    names.map((n) => '<button type="button" class="chip sq" data-action="garment" data-v="' + esc(n) + '">' + esc(n) + '</button>').join('') + '</div>' +
+    '<input id="ogarment" autocomplete="off" placeholder="Or type it, e.g. Kaba and slit" required></div>' +
+    '<label class="field">' + lab('note', 'Style notes (optional)') + '<textarea id="onotes" rows="3" placeholder="Sleeves, neckline, lining, anything special" style="height:auto;padding:12px 14px;border-radius:12px;border:1px solid var(--line-dk);font-size:17px;font-weight:400;font-family:inherit;color:var(--ink);width:100%"></textarea></label>' +
+    '<div class="field">' + lab('scissors', 'Cloth') + '<div class="seg wide" role="group" aria-label="Cloth">' +
+    '<button type="button" class="on" data-action="cloth" data-v="customer" aria-pressed="true">Customer’s own cloth</button>' +
+    '<button type="button" data-action="cloth" data-v="shop" aria-pressed="false">Shop provides cloth</button></div></div>' +
+    '<div id="clothown" class="card stack"><label class="check"><input type="checkbox" id="orecv" checked> Cloth already received</label>' +
+    '<label class="field">' + lab('ruler', 'How much cloth? (optional)') + '<input id="oamount" autocomplete="off" placeholder="e.g. 4 yards"></label></div>' +
+    '<div id="clothshop" class="card" hidden><span class="small muted">Include the cost of the cloth in the price below.</span></div>' +
+    '<label class="field">' + lab('tag', 'Price (GH₵)') + '<input id="oprice" inputmode="decimal" autocomplete="off" placeholder="0"></label>' +
+    '<label class="field">' + lab('calendar', 'Due date (optional)') + '<input id="odue" type="date" min="' + todayIso() + '"></label>' +
+    '<div class="card stack"><h2>' + ic('cash') + 'Deposit (optional)</h2>' +
+    '<label class="field">' + lab('cash', 'Amount paid now (GH₵)') + '<input id="odep" inputmode="decimal" autocomplete="off" placeholder="0"></label>' + methodChips() + '</div>' +
+    '<div class="err" id="err" role="alert"></div>' +
+    '<div class="bar"><button class="btn primary" type="submit">' + ic('check', 20) + 'Save order</button></div></form>');
+  od = { cid, customer: c, stage: stages[0] };
+}
+
+// Which saved measurement lists belong to this garment. Her own garment names are matched by simple words.
+const KIND_ALIAS = { kaba: ['top', 'skirt'], slit: ['top', 'skirt'], 'two-piece': ['top', 'skirt'], blouse: ['top'], suit: ['jacket', 'trousers'], kaftan: ['shirt'], batakari: ['shirt'] };
+function matchKinds(garment) {
+  const g = String(garment || '').toLowerCase(), out = [];
+  Object.keys(KINDS).forEach((k) => { if (g.includes(KINDS[k].label.toLowerCase())) out.push(k); });
+  Object.keys(KIND_ALIAS).forEach((a) => { if (g.includes(a)) KIND_ALIAS[a].forEach((k) => { if (!out.includes(k)) out.push(k); }); });
+  return out;
+}
+
+function orderMeasures(o, sets) {
+  let kinds = matchKinds(o.garment).filter((k) => sets.some((s) => s.kind === k));
+  const exact = kinds.length > 0;
+  if (!exact) kinds = Object.keys(KINDS).filter((k) => sets.some((s) => s.kind === k));
+  const newLink = '<a class="link-btn" href="#/c/' + esc(o.customer_id) + '/measure" style="align-self:flex-start">Take new measurements</a>';
+  if (!kinds.length) return '<div class="card"><h2>' + ic('ruler') + 'Measurements</h2><p class="muted" style="margin:0">None saved for this customer yet.</p>' + newLink + '</div>';
+  return '<div class="card"><h2>' + ic('ruler') + 'Measurements</h2>' +
+    (exact ? '' : '<p class="small muted" style="margin:0 0 8px">No saved list matches “' + esc(o.garment) + '”. Latest saved lists:</p>') +
+    kinds.map((k) => {
+      const st = sets.find((x) => x.kind === k);
+      return '<div style="margin-top:10px"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(KINDS[k].label) + '</b><span class="small muted">' + esc(fmtDate(st.taken_at)) + ' · ' + (st.unit === 'cm' ? 'cm' : 'inches') + '</span></div>' +
+        '<div class="grid3" style="margin-top:6px">' + Object.keys(st.values || {}).map((n) => '<div class="cell"><small>' + esc(n) + '</small><b>' + esc(st.values[n]) + '</b></div>').join('') + '</div>' +
+        (st.note ? '<p class="small muted" style="margin:6px 0 0">' + esc(st.note) + '</p>' : '') + '</div>';
+    }).join('') + newLink + '</div>';
+}
+
+// Where this order is on the tracker: making it, waiting for payment, or finished.
+function orderStep(ctx, idx, balance) {
+  const readyIdx = ctx.stages.length - 2, lastIdx = ctx.stages.length - 1;
+  if (idx >= lastIdx && balance <= 0) return 6;
+  return idx >= readyIdx ? 5 : 4;
+}
+
+function stageList(ctx, o) {
+  const idx = ctx.stages.findIndex((x) => x.id === o.stage_id);
+  return '<ol class="stages">' + ctx.stages.map((st, i) =>
+    '<li class="' + (i < idx ? 'done' : i === idx ? 'cur' : '') + '"><span class="dot" aria-hidden="true">' + (i < idx ? '✓' : '') + '</span>' + esc(st.name) +
+    (i === idx ? ' <span class="small">(now)</span>' : '') + '</li>').join('') + '</ol>';
+}
+
+async function orderView(id, oid) {
+  show(topbar() + '<div class="page"><p class="muted">Loading…</p></div>');
+  let o, ctx, pays, c, sets;
+  try {
+    o = await api.getOrder(oid);
+    if (!o) { if (id === renderId) show(topbar() + '<div class="page"><a class="link-btn" href="#/orders">' + ic('back', 18) + 'Orders</a><p>Order not found.</p></div>'); return; }
+    [ctx, pays, c, sets] = await Promise.all([loadOrders(o.customer_id), api.listPayments(oid), api.getCustomer(o.customer_id), api.listSets(o.customer_id)]);
+  } catch (e) { if (id === renderId) errorView(e.message); return; }
+  if (id !== renderId) return;
+  pay = { method: 'cash' };
+  const idx = ctx.stages.findIndex((x) => x.id === o.stage_id);
+  const next = ctx.stages[idx + 1], prev = ctx.stages[idx - 1];
+  const paid = pays.reduce((t, p) => t + Number(p.amount), 0);
+  const price = Number(o.price), balance = price - paid;
+  od = { oid, o, ctx, balance, next, prev };
+  const isLast = idx === ctx.stages.length - 1;
+  const own = o.cloth_source === 'customer';
+  show(topbar() + '<div class="page order has-nav"><a class="link-btn" href="#/c/' + esc(o.customer_id) + '">' + ic('back', 18) + '' + esc(c ? c.name : 'Customer') + '</a>' +
+    '<div><h1>' + esc(o.garment) + '</h1><div class="muted">for ' + esc(c ? c.name : '') + (o.due_date ? ' · Due ' + esc(fmtDate(o.due_date)) : ' · No due date') + '</div></div>' +
+    stepper(orderStep(ctx, idx, balance), { 1: { href: '#/c/' + o.customer_id }, 2: { href: '#/c/' + o.customer_id + '/measure' }, 4: { go: 'sec-progress' }, 5: { go: 'sec-money' } }) +
+    '<div class="card" id="sec-progress"><h2>' + ic('list') + 'Progress</h2>' + stageList(ctx, o) +
+    (next ? '<button type="button" class="btn primary block" data-action="nextstage" style="margin-top:12px">' + (isLast || next === ctx.last ? (next === ctx.last ? 'Mark as collected' : 'Next') : 'Move to ' + esc(next.name)) + ic('next', 20) + '</button>' : '') +
+    (next === ctx.last && balance > 0 ? '<p class="small late" style="margin:8px 0 0">' + esc(money(balance)) + ' is still owing.</p>' : '') +
+    (prev ? '<button type="button" class="link-btn" data-action="prevstage">Go back to ' + esc(prev.name) + '</button>' : '') +
+    '<div class="err" id="err" role="alert"></div></div>' +
+    '<div class="card"><h2>' + ic('scissors') + 'Cloth</h2><p style="margin:0">' + (own ? 'Customer’s own cloth' : 'Shop provides the cloth') + '</p>' +
+    (own ? '<p class="small muted" style="margin:4px 0 0">' + (o.cloth_received_at ? 'Received ' + esc(fmtDate(o.cloth_received_at)) : 'Not received yet') + (o.cloth_amount ? ' · ' + esc(o.cloth_amount) : '') + '</p>' +
+      (o.cloth_received_at ? '' : '<button type="button" class="btn block" data-action="clothrecv" style="margin-top:10px">' + ic('check', 18) + 'Mark cloth as received</button>') : '') +
+    (o.style_notes ? '<h2 style="margin-top:14px">Style notes</h2><p style="margin:0;white-space:pre-wrap">' + esc(o.style_notes) + '</p>' : '') + '</div>' +
+    orderMeasures(o, sets) +
+    '<div class="card" id="sec-money"><h2>' + ic('cash') + 'Money</h2><div class="grid3 money"><div class="cell"><small>Price</small><b>' + esc(money(price)) + '</b></div>' +
+    '<div class="cell"><small>Paid</small><b>' + esc(money(paid)) + '</b></div>' +
+    '<div class="cell"><small>Balance</small><b class="' + (balance > 0 ? 'late' : 'paid') + '">' + esc(money(balance)) + '</b></div></div>' +
+    (pays.length ? '<ul class="pays">' + pays.map((p) => '<li><span>' + esc(fmtDate(p.paid_at)) + ' · ' + esc(METHOD_LABEL[p.method] || p.method) + (p.kind === 'deposit' ? ' · Deposit' : '') + '</span><b>' + esc(money(p.amount)) + '</b></li>').join('') + '</ul>' : '<p class="small muted" style="margin:10px 0 0">No payments yet.</p>') + '</div>' +
+    (balance > 0 ? '<form class="card stack" data-form="payment" novalidate><h2>' + ic('cash') + 'Record a payment</h2>' +
+      '<label class="field">' + lab('cash', 'Amount (GH₵)') + '<input id="pamt" inputmode="decimal" autocomplete="off" placeholder="' + esc(String(balance)) + '"></label>' + methodChips() +
+      '<div class="err" id="err2" role="alert"></div><button class="btn primary" type="submit">' + ic('cash', 18) + 'Record payment</button></form>' : '') +
+    '<details class="card"><summary>' + ic('list') + 'Edit price, date or notes</summary><form class="stack" data-form="orderedit" novalidate style="margin-top:12px">' +
+    '<label class="field">' + lab('tag', 'Price (GH₵)') + '<input id="eprice" inputmode="decimal" value="' + esc(price) + '"></label>' +
+    '<label class="field">' + lab('calendar', 'Due date') + '<input id="edue" type="date" value="' + esc(o.due_date || '') + '"></label>' +
+    '<label class="field">' + lab('note', 'Style notes') + '<input id="enotes" autocomplete="off" value="' + esc(o.style_notes || '') + '"></label>' +
+    '<div class="err" id="err3" role="alert"></div><button class="btn" type="submit">' + ic('check', 18) + 'Save changes</button></form></details></div>' + bottomNav('orders'));
 }
 
 /* ---------- measurements ---------- */
@@ -158,22 +466,22 @@ function measureView(focusExtra) {
     '<div class="mrow"><input class="nm" data-xn="' + i + '" placeholder="Measurement name" value="' + esc(x.n) + '" aria-label="Extra measurement name">' +
     '<input data-xv="' + i + '" inputmode="decimal" value="' + esc(x.v) + '" aria-label="Extra measurement value"></div>').join('');
   show(topbar() + '<form class="page" data-form="measure" novalidate>' +
-    '<a class="link-btn" href="#/c/' + esc(ms.cid) + '">← ' + esc(ms.customer.name) + '</a>' +
-    '<div><h1>New measurements</h1><div class="muted small">' + esc(fmtDate(new Date().toISOString().slice(0, 10))) + ' · grey text shows the last set</div></div>' +
-    '<div class="chips" role="group" aria-label="Measurement list">' +
-    Object.keys(GROUPS).map((g) => '<button type="button" class="chip' + (g === ms.group ? ' on' : '') + '" data-action="group" data-v="' + g + '" aria-pressed="' + (g === ms.group) + '">' + esc(GROUPS[g].label) + '</button>').join('') +
-    '</div>' + (ms.group === ms.def && ms.def !== 'all' ? '<div class="small muted" style="margin-top:-6px">Showing ' + esc(GROUPS[ms.group].label) + ' fields (from gender)</div>' : '') +
-    '<div class="chips" role="group" aria-label="Garment">' +
-    kinds.map((k) => '<button type="button" class="chip' + (k === ms.kind ? ' on' : '') + '" data-action="kind" data-v="' + k + '" aria-pressed="' + (k === ms.kind) + '">' + esc(KINDS[k].label) + '</button>').join('') + '</div>' +
-    '<div style="display:flex;align-items:center;justify-content:space-between"><span class="muted small">Unit</span><div class="seg" role="group" aria-label="Unit">' +
+    '<a class="link-btn" href="#/c/' + esc(ms.cid) + '">' + ic('back', 18) + esc(ms.customer.name) + '</a>' +
+    stepper(2, { 1: { href: '#/c/' + ms.cid } }) +
+    '<div class="titlerow"><div><h1>Measurements</h1><div class="small muted">Grey text shows the last set</div></div>' +
+    '<div class="seg" role="group" aria-label="Unit">' +
     '<button type="button" data-action="unit" data-v="in" class="' + (ms.unit === 'in' ? 'on' : '') + '" aria-pressed="' + (ms.unit === 'in') + '">Inches</button>' +
     '<button type="button" data-action="unit" data-v="cm" class="' + (ms.unit === 'cm' ? 'on' : '') + '" aria-pressed="' + (ms.unit === 'cm') + '">cm</button></div></div>' +
+    '<div class="seg wide sm" role="group" aria-label="Measurement list">' +
+    Object.keys(GROUPS).map((g) => '<button type="button" data-action="group" data-v="' + g + '" class="' + (g === ms.group ? 'on' : '') + '" aria-pressed="' + (g === ms.group) + '">' + esc(GROUPS[g].label) + '</button>').join('') + '</div>' +
+    '<div class="chips scroll" role="group" aria-label="Garment">' +
+    kinds.map((k) => '<button type="button" class="chip' + (k === ms.kind ? ' on' : '') + '" data-action="kind" data-v="' + k + '" aria-pressed="' + (k === ms.kind) + '">' + esc(KINDS[k].label) + '</button>').join('') + '</div>' +
     '<div class="card" style="padding:0 16px">' + rows + extras + '</div>' +
     '<button type="button" class="link-btn" data-action="addfield" style="align-self:flex-start">+ Add another measurement</button>' +
-    '<label class="field">Note for this set<input id="mnote" autocomplete="off" value="' + esc(ms.note) + '" placeholder="e.g. Prefers loose at the hip"></label>' +
+    '<label class="field">' + lab('note', 'Note for this set') + '<input id="mnote" autocomplete="off" value="' + esc(ms.note) + '" placeholder="e.g. Prefers loose at the hip"></label>' +
     '<div class="err" id="err" role="alert"></div>' +
-    '<div class="bar"><button type="button" class="btn"' + (last ? '' : ' disabled') + ' data-action="copylast">Copy last set</button>' +
-    '<button class="btn primary" type="submit">Save set</button></div></form>');
+    '<div class="bar"><button type="button" class="btn"' + (last ? '' : ' disabled') + ' data-action="copylast">' + ic('copy', 18) + 'Copy last set</button>' +
+    '<button class="btn primary" type="submit">' + ic('check', 20) + 'Save set</button></div></form>');
   if (focusExtra) {
     const el = app.querySelector('[data-xn="' + (ms.extra.length - 1) + '"]');
     if (el) el.focus();
@@ -188,6 +496,10 @@ async function render() {
   const p = (location.hash.replace(/^#/, '') || '/').split('/').filter(Boolean);
   if (!p.length) return customersView(id);
   if (p[0] === 'new') return newCustomerView();
+  if (p[0] === 'orders') return ordersView(id);
+  if (p[0] === 'pick') return pickView(id);
+  if (p[0] === 'o' && p[1]) return orderView(id, p[1]);
+  if (p[0] === 'c' && p[1] && p[2] === 'order') return newOrderStart(id, p[1]);
   if (p[0] === 'c' && p[1] && !p[2]) return customerView(id, p[1]);
   if (p[0] === 'c' && p[1] && p[2] === 'measure') return measureStart(id, p[1]);
   location.hash = '#/';
@@ -206,6 +518,8 @@ app.addEventListener('click', async (e) => {
   if (a === 'signout') {
     await api.signOut();
     state.user = null; state.shop = null; state.customers = []; ms = null;
+    counts.active = counts.urgent = counts.overdue = 0;
+    try { if (navigator.clearAppBadge) navigator.clearAppBadge(); } catch (e) { /* ignore */ }
     location.hash = '#/'; render();
   } else if (a === 'retry') {
     try { await loadAccount(); } catch (err) { errorView(err.message); return; }
@@ -216,6 +530,31 @@ app.addEventListener('click', async (e) => {
       const on = b.dataset.v === state.newGender;
       b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
     });
+  } else if (a === 'goto') {
+    const el = document.getElementById(v);
+    if (el) el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  } else if (a === 'showall') {
+    state.showAll = v === '1'; render();
+  } else if (a === 'garment') {
+    const gi = document.getElementById('ogarment'); gi.value = v; gi.focus();
+  } else if (a === 'cloth') {
+    cloth = v;
+    app.querySelectorAll('[data-action=cloth]').forEach((b) => { const on = b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    document.getElementById('clothown').hidden = v !== 'customer';
+    document.getElementById('clothshop').hidden = v !== 'shop';
+  } else if (a === 'method') {
+    pay.method = v;
+    app.querySelectorAll('[data-action=method]').forEach((b) => { const on = b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  } else if (a === 'nextstage' || a === 'prevstage') {
+    const target = a === 'nextstage' ? od.next : od.prev;
+    if (!target) return;
+    t.disabled = true;
+    try { await api.updateOrder(od.oid, { stage_id: target.id }); render(); }
+    catch (ex) { t.disabled = false; const el = document.getElementById('err'); if (el) el.textContent = ex.message; }
+  } else if (a === 'clothrecv') {
+    t.disabled = true;
+    try { await api.updateOrder(od.oid, { cloth_received_at: new Date().toISOString() }); render(); }
+    catch (ex) { t.disabled = false; const el = document.getElementById('err'); if (el) el.textContent = ex.message; }
   } else if (a === 'kind') {
     ms.kind = v; measureView();
   } else if (a === 'group') {
@@ -244,6 +583,7 @@ app.addEventListener('click', async (e) => {
 // Keep what she types, so switching garment or unit does not lose numbers.
 app.addEventListener('input', (e) => {
   const t = e.target;
+  if (t._ferr) clearField(t);
   if (t.id === 'q') {
     const q = t.value.trim().toLowerCase();
     const digits = q.replace(/\D/g, '');
@@ -265,55 +605,117 @@ app.addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = e.target;
   const kind = form.dataset.form;
-  const err = (m) => { const el = document.getElementById('err'); if (el) el.textContent = m; };
-  err('');
+  clearErrors(form);
+  const gen = (m) => generalErr(form, m);
+  const q = (sel) => form.querySelector(sel);
   try {
     if (kind === 'login') {
-      const email = form.querySelector('#email').value.trim(), pw = form.querySelector('#password').value;
-      if (!email || !pw) return err('Enter your email and password.');
+      const emailEl = q('#email'), pwEl = q('#password');
+      const email = emailEl.value.trim(), pw = pwEl.value;
+      if (!email) fieldErr(emailEl, 'Enter your email address.');
+      if (!pw) fieldErr(pwEl, 'Enter your password.');
+      if (!email || !pw) return showFirstError(form);
       setBusy(form, true);
-      try { await api.signIn(email, pw); await loadAccount(); } finally { setBusy(form, false); }
+      try { await api.signIn(email, pw); await loadAccount(); }
+      catch (ex) { fieldErr(pwEl, ex.message || 'Could not sign in.'); showFirstError(form); return; }
+      finally { setBusy(form, false); }
       location.hash = '#/'; render();
     } else if (kind === 'setup') {
-      const name = form.querySelector('#shopname').value.trim();
-      if (name.length < 2) return err('Enter your shop name.');
+      const el = q('#shopname'), name = el.value.trim();
+      if (name.length < 2) { fieldErr(el, 'Enter your shop name, at least 2 letters.'); return showFirstError(form); }
       setBusy(form, true);
-      try { state.shop = await api.createShop(name); } finally { setBusy(form, false); }
+      try { state.shop = await api.createShop(name); }
+      catch (ex) { fieldErr(el, ex.message); showFirstError(form); return; }
+      finally { setBusy(form, false); }
       location.hash = '#/'; render();
     } else if (kind === 'newcustomer') {
-      const name = form.querySelector('#cname').value.trim(), phone = form.querySelector('#cphone').value.trim();
-      if (name.length < 2) return err('Enter the customer’s name.');
-      if (phone.replace(/\D/g, '').length < 9) return err('Enter a phone number with at least 9 digits.');
+      const nEl = q('#cname'), pEl = q('#cphone'), name = nEl.value.trim(), phone = pEl.value.trim();
+      if (name.length < 2) fieldErr(nEl, 'Enter the customer’s name.');
+      if (phone.replace(/\D/g, '').length < 9) fieldErr(pEl, 'Enter a phone number with at least 9 digits.');
+      if (form.querySelector('.invalid')) return showFirstError(form);
       const next = e.submitter && e.submitter.dataset.next;
       setBusy(form, true);
       let row;
       try {
-        row = await api.addCustomer({ name, phone, gender: state.newGender, location: form.querySelector('#cloc').value.trim() });
+        row = await api.addCustomer({ name, phone, gender: state.newGender, location: q('#cloc').value.trim() });
       } finally { setBusy(form, false); }
       location.hash = '#/c/' + row.id + (next === 'measure' ? '/measure' : '');
+    } else if (kind === 'neworder') {
+      const gEl = q('#ogarment'), pEl = q('#oprice'), dEl = q('#odep');
+      const garment = gEl.value.trim();
+      const priceRaw = pEl.value.trim(), price = priceRaw === '' ? 0 : num(priceRaw);
+      const depRaw = dEl.value.trim(), dep = depRaw === '' ? 0 : num(depRaw);
+      if (garment.length < 2) fieldErr(gEl, 'Say what she is making, for example Dress.');
+      if (!(price >= 0 && price < 1000000)) fieldErr(pEl, 'Enter a number like 250.');
+      if (!(dep >= 0 && dep < 1000000)) fieldErr(dEl, 'Enter a number like 100.');
+      else if (price > 0 && dep > price) fieldErr(dEl, 'The deposit is more than the price.');
+      if (form.querySelector('.invalid')) return showFirstError(form);
+      const own = cloth === 'customer';
+      setBusy(form, true);
+      let row;
+      try {
+        row = await api.addOrder({
+          customer_id: od.cid, stage_id: od.stage.id, garment, style_notes: q('#onotes').value.trim(),
+          cloth_source: cloth, cloth_received_at: own && q('#orecv').checked ? new Date().toISOString() : null,
+          cloth_amount: own ? q('#oamount').value.trim() : '', price, due_date: q('#odue').value
+        });
+        if (dep > 0) {
+          try { await api.addPayment(row.id, { amount: dep, method: pay.method, kind: 'deposit' }); }
+          catch (ex) { alert_(ex); }
+        }
+      } finally { setBusy(form, false); }
+      location.hash = '#/o/' + row.id;
+    } else if (kind === 'payment') {
+      const el = q('#pamt'), amt = num(el.value);
+      if (!(amt > 0)) fieldErr(el, 'Enter the amount paid, for example 100.');
+      else if (amt > od.balance + 0.001) fieldErr(el, 'That is more than the balance (' + money(od.balance) + ').');
+      if (form.querySelector('.invalid')) return showFirstError(form);
+      setBusy(form, true);
+      try { await api.addPayment(od.oid, { amount: amt, method: pay.method, kind: 'payment' }); }
+      catch (ex) { gen(ex.message); setBusy(form, false); return; }
+      render();
+    } else if (kind === 'orderedit') {
+      const el = q('#eprice'), pr = num(el.value);
+      if (!(pr >= 0 && pr < 1000000)) { fieldErr(el, 'Enter a number like 250.'); return showFirstError(form); }
+      setBusy(form, true);
+      try {
+        await api.updateOrder(od.oid, { price: pr, due_date: q('#edue').value || null, style_notes: q('#enotes').value.trim() || null });
+      } catch (ex) { gen(ex.message); setBusy(form, false); return; }
+      render();
     } else if (kind === 'measure') {
       const fields = KINDS[ms.kind].fields, cur = ms.vals[ms.kind] || {}, values = {};
+      const inputOf = (f) => form.querySelector('[data-f="' + f.replace(/"/g, '\\"') + '"]');
       for (const f of fields) {
         if (String(cur[f] || '').trim() === '') continue;
         const n = num(cur[f]);
-        if (!(n > 0 && n < 500)) return err('Check ' + f + ': enter a number like 36 or 36.5.');
-        values[f] = n;
+        if (!(n > 0 && n < 500)) fieldErr(inputOf(f), 'Enter a number like 36 or 36.5.');
+        else values[f] = n;
       }
-      for (const x of ms.extra) {
-        if (!x.n.trim() && !String(x.v).trim()) continue;
+      ms.extra.forEach((x, i) => {
+        if (!x.n.trim() && !String(x.v).trim()) return;
         const n = num(x.v);
-        if (!x.n.trim()) return err('Give each extra measurement a name.');
-        if (!(n > 0 && n < 500)) return err('Check ' + x.n.trim() + ': enter a number.');
-        values[x.n.trim()] = n;
+        if (!x.n.trim()) fieldErr(form.querySelector('[data-xn="' + i + '"]'), 'Give this measurement a name.');
+        if (!(n > 0 && n < 500)) fieldErr(form.querySelector('[data-xv="' + i + '"]'), 'Enter a number.');
+        else if (x.n.trim()) values[x.n.trim()] = n;
+      });
+      if (form.querySelector('.invalid')) return showFirstError(form);
+      if (!Object.keys(values).length) { fieldErr(form.querySelector('input[data-f]'), 'Enter at least one measurement.'); return showFirstError(form); }
+      const odd = fields.filter((f) => values[f] != null).map((f) => [f, unusual(f, values[f], ms.unit)]).filter((x) => x[1]);
+      if (odd.length) {
+        const key = JSON.stringify(values) + ms.unit;
+        if (ms.warnedKey !== key) {
+          ms.warnedKey = key;
+          odd.forEach(([f, m]) => fieldErr(inputOf(f), m + '. If it is right, tap Save set again.', true));
+          return showFirstError(form);
+        }
       }
-      if (!Object.keys(values).length) return err('Enter at least one measurement.');
       setBusy(form, true);
       try { await api.saveSet(ms.cid, { kind: ms.kind, unit: ms.unit, values, note: ms.note.trim() }); } finally { setBusy(form, false); }
       const cid = ms.cid; ms = null;
       location.hash = '#/c/' + cid;
     }
   } catch (ex) {
-    err(ex.message || 'Something went wrong. Please try again.');
+    gen(ex.message || 'Something went wrong. Please try again.');
   }
 });
 
