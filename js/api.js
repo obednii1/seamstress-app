@@ -87,7 +87,7 @@ async function realApi() {
       return data || [];
     },
     async listOrders(customerId) {
-      let q = sb.from('orders').select('id, customer_id, stage_id, garment, due_date, price, cloth_source, created_at');
+      let q = sb.from('orders').select('id, customer_id, stage_id, garment, due_date, price, cloth_source, cancelled_at, created_at');
       if (customerId) q = q.eq('customer_id', customerId);
       const { data, error } = await q.order('created_at', { ascending: false });
       check(error, 'Could not load orders.');
@@ -100,7 +100,7 @@ async function realApi() {
     },
     async getOrder(id) {
       const { data, error } = await sb.from('orders')
-        .select('id, customer_id, stage_id, garment, style_notes, cloth_source, cloth_received_at, cloth_amount, price, due_date, created_at')
+        .select('id, customer_id, stage_id, garment, style_notes, cloth_source, cloth_received_at, cloth_amount, price, due_date, customer_message, customer_message_at, cancelled_at, cancel_reason, track_token, created_at')
         .eq('id', id).maybeSingle();
       check(error, 'Could not load this order.');
       return data;
@@ -118,6 +118,15 @@ async function realApi() {
     async updateOrder(id, patch) {
       const { error } = await sb.from('orders').update(patch).eq('id', id);
       check(error, 'Could not update the order.');
+    },
+    async deleteOrder(id) {
+      const { error } = await sb.from('orders').delete().eq('id', id);
+      check(error, 'Could not delete the order.');
+    },
+    async listTemplates() {
+      const { data, error } = await sb.from('message_templates').select('key, body');
+      check(error, 'Could not load message templates.');
+      return data || [];
     },
     async listPayments(orderId) {
       const { data, error } = await sb.from('payments')
@@ -171,7 +180,7 @@ function mockApi() {
     async createShop(name) {
       await wait(); shop = { id: 's1', name };
       stages = ['Order received', 'Measurements confirmed', 'Cutting', 'Sewing', 'Fitting', 'Ready to collect', 'Collected']
-        .map((n, i) => ({ id: 'st' + (i + 1), name: n, position: i + 1, show_to_customer: true }));
+        .map((n, i) => ({ id: 'st' + (i + 1), name: n, position: i + 1, show_to_customer: i !== 1 }));
       return shop;
     },
     async listCustomers() {
@@ -202,11 +211,38 @@ function mockApi() {
       await wait();
       const row = { id: id(), customer_id: o.customer_id, stage_id: o.stage_id, garment: o.garment, style_notes: o.style_notes || null,
         cloth_source: o.cloth_source, cloth_received_at: o.cloth_received_at || null, cloth_amount: o.cloth_amount || null,
-        price: o.price, due_date: o.due_date || null, created_at: new Date(Date.now() + orders.length).toISOString() };
+        price: o.price, due_date: o.due_date || null, cancelled_at: null, cancel_reason: null, customer_message: null, customer_message_at: null,
+        track_token: 'mocktoken-' + n + '-' + Math.random().toString(36).slice(2), created_at: new Date(Date.now() + orders.length).toISOString() };
       orders.push(row);
       return { id: row.id };
     },
     async updateOrder(oid, patch) { await wait(); Object.assign(orders.find(o => o.id === oid), patch); },
+    async deleteOrder(oid) {
+      await wait();
+      const i = orders.findIndex(o => o.id === oid);
+      if (i >= 0) orders.splice(i, 1);
+      for (let k = payments.length - 1; k >= 0; k--) if (payments[k].order_id === oid) payments.splice(k, 1);
+    },
+    async listTemplates() { await wait(); return []; },
+    async getTracking(token) {
+      await wait();
+      const o = orders.find(x => x.track_token === token);
+      if (!o) return null;
+      const c = customers.find(x => x.id === o.customer_id) || { name: 'Customer' };
+      const cur = stages.find(s => s.id === o.stage_id);
+      const visible = stages.filter(s => s.show_to_customer);
+      const vis = visible.filter(s => s.position <= cur.position).pop();
+      const mine = payments.filter(p => p.order_id === o.id);
+      const paid = mine.reduce((t, p) => t + p.amount, 0);
+      return {
+        shop_name: shop.name, whatsapp_number: '0244000000', momo_number: '0244000000', momo_name: shop.name,
+        first_name: c.name.split(' ')[0], garment: o.garment, due_date: o.due_date,
+        stages: visible.map(s => ({ name: s.name, done: !!vis && s.position < vis.position, current: !!vis && s.id === vis.id, date: null })),
+        message: o.customer_message || null, message_at: o.customer_message_at || null,
+        price: o.price, paid, balance: o.price - paid,
+        payments: mine.map(p => ({ amount: p.amount, method: p.method, date: p.paid_at })), cancelled: !!o.cancelled_at
+      };
+    },
     async listPayments(oid) { await wait(); return payments.filter(p => p.order_id === oid); },
     async addPayment(oid, p) {
       await wait();

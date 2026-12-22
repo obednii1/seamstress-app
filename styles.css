@@ -200,3 +200,19 @@ details summary { gap: 8px; }
 .bar .btn { padding: 0 10px; font-size: 15px; white-space: nowrap; }
 .bar .btn.primary { flex: 1.5 1 0; }
 .bar .btn { white-space: normal; line-height: 18px; text-align: center; }
+
+/* customer tracking page, banners, danger buttons */
+.tpage { padding-bottom: 48px; }
+.tpage .due { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--ink); }
+.tpage .due .i { color: var(--accent); }
+.banner { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 14px; border: 1px solid; line-height: 22px; }
+.banner.bad { background: #fdeceb; border-color: #f0c4c2; color: var(--danger); }
+.banner.info { background: var(--accent-soft); border-color: #ecd3e1; color: var(--ink); }
+.banner.ok { background: #e9f5ec; border-color: #bfdfc7; color: var(--ok); }
+.banner .i { margin-top: 1px; }
+.btn.danger { border-color: var(--danger); color: var(--danger); }
+.btn.danger.fill { background: var(--danger); color: #fff; }
+.tag.gray { background: #e8e2db; color: #4a423d; }
+.field textarea { height: auto; min-height: 110px; padding: 12px 14px; line-height: 22px; resize: vertical; }
+.field textarea:focus { border: 2px solid var(--accent); padding: 11px 13px; outline: none; }
+.item.cancelled b, .item.cancelled span:not(.tag) { color: var(--muted); text-decoration: line-through; text-decoration-color: #b9aea4; }

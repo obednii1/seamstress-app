@@ -1,5 +1,6 @@
 import { createApi } from './api.js';
 import { KINDS, GROUPS, GARMENTS, groupFor, unusual } from './fields.js';
+import { trackingHtml } from './track.js';
 
 const app = document.getElementById('app');
 const state = { user: null, shop: null, customers: [], newGender: '', listMode: 'customers', showAll: false };
@@ -43,7 +44,11 @@ const ICON = {
   shirt: '<path d="M8 3 3 6l2 4 3-1v12h8V9l3 1 2-4-5-3a4 4 0 0 1-8 0z"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
   warn: '<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.01"/>',
-  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>'
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'
 };
 function ic(name, size) {
   size = size || 20;
@@ -137,7 +142,7 @@ function updateCounts(ctx) {
   const soon = new Date(); soon.setDate(soon.getDate() + 3);
   const limit = soon.toLocaleDateString('en-CA'), today = todayIso();
   const lastId = ctx.last && ctx.last.id;
-  const live = ctx.orders.filter((o) => o.stage_id !== lastId);
+  const live = ctx.orders.filter((o) => o.stage_id !== lastId && !o.cancelled_at);
   counts.active = live.length;
   counts.overdue = live.filter((o) => o.due_date && o.due_date < today).length;
   counts.urgent = live.filter((o) => o.due_date && o.due_date <= limit).length;
@@ -157,8 +162,8 @@ function bottomNav(active) {
 }
 
 /* ---------- step tracker (Customer > Measure > Order > Making > Payment) ---------- */
-const STEPS = ['Customer', 'Measure', 'Order', 'Making', 'Payment'];
-// cur: 1 to 5 for the current step, or 6 when everything is finished. links: step number -> { href } or { go: element id }
+const STEPS = ['Customer', 'Measure', 'Order', 'Making', 'Message', 'Payment'];
+// cur: 1 to 6 for the current step, or 7 when everything is finished. links: step number -> { href } or { go: element id }
 function stepper(cur, links) {
   links = links || {};
   return '<ol class="steps" aria-label="Steps for this customer">' + STEPS.map((label, i) => {
@@ -278,9 +283,14 @@ function orderItem(o, ctx, names) {
   const st = ctx.stages.find((x) => x.id === o.stage_id);
   const done = !!(st && ctx.last && st.id === ctx.last.id);
   const b = ctx.bm[o.id] || { balance: Number(o.price) };
-  const overdue = !done && o.due_date && o.due_date < todayIso();
+  const cancelled = !!o.cancelled_at;
+  const overdue = !done && !cancelled && o.due_date && o.due_date < todayIso();
   const title = names ? (names[o.customer_id] || 'Customer') : o.garment;
   const sub = (names ? o.garment + ' · ' : '') + (st ? st.name : '');
+  if (cancelled) {
+    return '<a class="item cancelled" href="#/o/' + esc(o.id) + '"><div><b>' + esc(title) + '</b><span>' + esc(names ? o.garment : 'Cancelled') + '</span></div>' +
+      '<div class="right"><span class="tag gray">Cancelled</span></div></a>';
+  }
   return '<a class="item" href="#/o/' + esc(o.id) + '"><div><b>' + esc(title) + '</b><span>' + esc(sub) + '</span></div>' +
     '<div class="right">' +
     (o.due_date ? '<b class="' + (overdue ? 'late' : '') + '">' + (overdue ? 'Overdue · ' : 'Due ') + esc(fmtDate(o.due_date)) + '</b>' : '<span>No due date</span>') +
@@ -296,7 +306,7 @@ async function ordersView(id) {
   const names = {};
   customers.forEach((c) => { names[c.id] = c.name; });
   const lastId = ctx.last && ctx.last.id;
-  let list = state.showAll ? ctx.orders.slice() : ctx.orders.filter((o) => o.stage_id !== lastId);
+  let list = state.showAll ? ctx.orders.slice() : ctx.orders.filter((o) => o.stage_id !== lastId && !o.cancelled_at);
   if (!state.showAll) list.sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || a.created_at.localeCompare(b.created_at));
   show(topbar() + '<div class="page has-nav"><h1>Orders</h1>' +
     (counts.urgent || counts.active ? '<p class="summary">' + (counts.overdue ? '<b class="late">' + counts.overdue + ' overdue</b> · ' : '') +
@@ -380,10 +390,10 @@ function orderMeasures(o, sets) {
     }).join('') + newLink + '</div>';
 }
 
-// Where this order is on the tracker: making it, waiting for payment, or finished.
+// Where this order is on the tracker: making it, messaging the customer, waiting for payment, or finished.
 function orderStep(ctx, idx, balance) {
   const readyIdx = ctx.stages.length - 2, lastIdx = ctx.stages.length - 1;
-  if (idx >= lastIdx && balance <= 0) return 6;
+  if (idx >= lastIdx) return balance <= 0 ? 7 : 6;
   return idx >= readyIdx ? 5 : 4;
 }
 
@@ -394,13 +404,63 @@ function stageList(ctx, o) {
     (i === idx ? ' <span class="small">(now)</span>' : '') + '</li>').join('') + '</ol>';
 }
 
+/* ---------- messages to the customer ---------- */
+const DEFAULT_TEMPLATES = {
+  received: 'Hello {name}, we have received your order for {garment}. Paid so far: GH₵ {paid}. Balance: GH₵ {balance}. Expected ready: {due}. Follow your order here: {link}',
+  fitting: 'Hello {name}, your {garment} is ready for a fitting. Please come in to try it on. Follow your order here: {link}',
+  ready: 'Hello {name}, your {garment} is ready to collect. Balance to pay: GH₵ {balance}. {link}',
+  balance: 'Hello {name}, a gentle reminder that GH₵ {balance} is still to be paid for your {garment}. {link}'
+};
+const TEMPLATE_LABEL = { received: 'Order received', fitting: 'Fitting', ready: 'Ready to collect', balance: 'Balance reminder', own: 'Write my own' };
+const numFmt = (n) => Number(n || 0).toLocaleString('en-GB', { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const fillTemplate = (body, vals) => String(body).replace(/\{(\w+)\}/g, (m, k) => (vals[k] != null ? vals[k] : m));
+
+// The link the customer opens to follow the order. Anyone with the link can see it, so it is long and secret.
+function trackUrl(token) {
+  if (api.mock) return location.href.split('#')[0] + '#/track/' + token;
+  return location.origin + location.pathname.replace(/[^/]*$/, '') + 'track.html?t=' + token;
+}
+
+function suggestTemplate(ctx, idx, balance) {
+  const lastIdx = ctx.stages.length - 1, readyIdx = lastIdx - 1;
+  if (idx >= lastIdx) return balance > 0 ? 'balance' : 'ready';
+  if (idx >= readyIdx) return 'ready';
+  if (/fitting/i.test((ctx.stages[idx] || {}).name || '')) return 'fitting';
+  return 'received';
+}
+
+function waHref() {
+  const ta = document.getElementById('mtext');
+  return 'https://wa.me/' + waNumber(od.c.phone) + '?text=' + encodeURIComponent(ta ? ta.value : '');
+}
+
+function messageCard() {
+  const keys = ['received', 'fitting', 'ready', 'balance', 'own'];
+  const text = fillTemplate(od.tpls[od.tplKey], od.vals);
+  return '<div class="card stack" id="sec-message"><h2>' + ic('chat') + 'Message the customer</h2>' +
+    '<div class="chips scroll" role="group" aria-label="Message type">' +
+    keys.map((k) => '<button type="button" class="chip' + (k === od.tplKey ? ' on' : '') + '" data-action="tpl" data-v="' + k + '" aria-pressed="' + (k === od.tplKey) + '">' + TEMPLATE_LABEL[k] + '</button>').join('') + '</div>' +
+    '<label class="field"><span class="sr">Message</span><textarea id="mtext" rows="5">' + esc(text) + '</textarea></label>' +
+    '<div class="row"><a class="btn primary" id="wasend" href="https://wa.me/' + esc(waNumber(od.c.phone)) + '?text=' + esc(encodeURIComponent(text)) + '" target="_blank" rel="noopener">' + ic('chat', 18) + 'Send on WhatsApp</a>' +
+    '<button type="button" class="btn" data-action="copymsg">' + ic('copy', 18) + 'Copy text</button></div>' +
+    '<a class="link-btn" href="' + esc(trackUrl(od.o.track_token)) + '"' + (api.mock ? '' : ' target="_blank" rel="noopener"') + ' style="align-self:flex-start">' + ic('eye', 18) + 'See what your customer sees</a></div>';
+}
+
+// Test mode only: shows the customer's page inside the app. The real one is track.html.
+async function trackPreview(id, token) {
+  const d = await api.getTracking(token);
+  if (id !== renderId) return;
+  show(banner() + '<div class="top"><a class="link-btn back" href="#/orders">' + ic('back', 18) + 'Back to the app</a></div>' +
+    '<div class="banner info" style="margin:8px 20px 0">' + ic('eye', 20) + '<div>This is what your customer sees when she opens her link.</div></div>' + trackingHtml(d));
+}
+
 async function orderView(id, oid) {
   show(topbar() + '<div class="page"><p class="muted">Loading…</p></div>');
-  let o, ctx, pays, c, sets;
+  let o, ctx, pays, c, sets, tpls;
   try {
     o = await api.getOrder(oid);
     if (!o) { if (id === renderId) show(topbar() + '<div class="page"><a class="link-btn" href="#/orders">' + ic('back', 18) + 'Orders</a><p>Order not found.</p></div>'); return; }
-    [ctx, pays, c, sets] = await Promise.all([loadOrders(o.customer_id), api.listPayments(oid), api.getCustomer(o.customer_id), api.listSets(o.customer_id)]);
+    [ctx, pays, c, sets, tpls] = await Promise.all([loadOrders(o.customer_id), api.listPayments(oid), api.getCustomer(o.customer_id), api.listSets(o.customer_id), api.listTemplates().catch(() => [])]);
   } catch (e) { if (id === renderId) errorView(e.message); return; }
   if (id !== renderId) return;
   pay = { method: 'cash' };
@@ -408,34 +468,72 @@ async function orderView(id, oid) {
   const next = ctx.stages[idx + 1], prev = ctx.stages[idx - 1];
   const paid = pays.reduce((t, p) => t + Number(p.amount), 0);
   const price = Number(o.price), balance = price - paid;
-  od = { oid, o, ctx, balance, next, prev };
-  const isLast = idx === ctx.stages.length - 1;
+  const cancelled = !!o.cancelled_at;
   const own = o.cloth_source === 'customer';
-  show(topbar() + '<div class="page order has-nav"><a class="link-btn" href="#/c/' + esc(o.customer_id) + '">' + ic('back', 18) + '' + esc(c ? c.name : 'Customer') + '</a>' +
-    '<div><h1>' + esc(o.garment) + '</h1><div class="muted">for ' + esc(c ? c.name : '') + (o.due_date ? ' · Due ' + esc(fmtDate(o.due_date)) : ' · No due date') + '</div></div>' +
-    stepper(orderStep(ctx, idx, balance), { 1: { href: '#/c/' + o.customer_id }, 2: { href: '#/c/' + o.customer_id + '/measure' }, 4: { go: 'sec-progress' }, 5: { go: 'sec-money' } }) +
-    '<div class="card" id="sec-progress"><h2>' + ic('list') + 'Progress</h2>' + stageList(ctx, o) +
-    (next ? '<button type="button" class="btn primary block" data-action="nextstage" style="margin-top:12px">' + (isLast || next === ctx.last ? (next === ctx.last ? 'Mark as collected' : 'Next') : 'Move to ' + esc(next.name)) + ic('next', 20) + '</button>' : '') +
-    (next === ctx.last && balance > 0 ? '<p class="small late" style="margin:8px 0 0">' + esc(money(balance)) + ' is still owing.</p>' : '') +
-    (prev ? '<button type="button" class="link-btn" data-action="prevstage">Go back to ' + esc(prev.name) + '</button>' : '') +
-    '<div class="err" id="err" role="alert"></div></div>' +
-    '<div class="card"><h2>' + ic('scissors') + 'Cloth</h2><p style="margin:0">' + (own ? 'Customer’s own cloth' : 'Shop provides the cloth') + '</p>' +
+  const tplMap = Object.assign({}, DEFAULT_TEMPLATES);
+  (tpls || []).forEach((t) => { if (t.key && t.body) tplMap[t.key] = t.body; });
+  tplMap.own = '';
+  const cust = c || { name: 'Customer', phone: '' };
+  od = { oid, o, c: cust, ctx, balance, next, prev, tpls: tplMap, tplKey: suggestTemplate(ctx, idx, balance),
+    vals: { name: String(cust.name).trim().split(' ')[0], garment: o.garment, due: o.due_date ? fmtDate(o.due_date) : 'to be confirmed',
+      balance: numFmt(balance), paid: numFmt(paid), link: trackUrl(o.track_token) } };
+  const isLast = idx === ctx.stages.length - 1;
+  const links = { 1: { href: '#/c/' + o.customer_id }, 2: { href: '#/c/' + o.customer_id + '/measure' }, 4: { go: 'sec-progress' }, 5: { go: 'sec-message' }, 6: { go: 'sec-money' } };
+  const noPay = pays.length === 0;
+
+  const progress = '<div class="card" id="sec-progress"><h2>' + ic('list') + 'Progress</h2>' + stageList(ctx, o) +
+    (next && !cancelled ? '<button type="button" class="btn primary block" data-action="nextstage" style="margin-top:12px">' + (next === ctx.last ? 'Mark as collected' : 'Move to ' + esc(next.name)) + ic('next', 20) + '</button>' : '') +
+    (next === ctx.last && balance > 0 && !cancelled ? '<p class="small late" style="margin:8px 0 0">' + esc(money(balance)) + ' is still owing.</p>' : '') +
+    (prev && !cancelled ? '<button type="button" class="link-btn" data-action="prevstage">Go back to ' + esc(prev.name) + '</button>' : '') +
+    '<div class="err" id="err" role="alert"></div></div>';
+
+  const clothCard = '<div class="card"><h2>' + ic('scissors') + 'Cloth</h2><p style="margin:0">' + (own ? 'Customer’s own cloth' : 'Shop provides the cloth') + '</p>' +
     (own ? '<p class="small muted" style="margin:4px 0 0">' + (o.cloth_received_at ? 'Received ' + esc(fmtDate(o.cloth_received_at)) : 'Not received yet') + (o.cloth_amount ? ' · ' + esc(o.cloth_amount) : '') + '</p>' +
-      (o.cloth_received_at ? '' : '<button type="button" class="btn block" data-action="clothrecv" style="margin-top:10px">' + ic('check', 18) + 'Mark cloth as received</button>') : '') +
-    (o.style_notes ? '<h2 style="margin-top:14px">Style notes</h2><p style="margin:0;white-space:pre-wrap">' + esc(o.style_notes) + '</p>' : '') + '</div>' +
-    orderMeasures(o, sets) +
-    '<div class="card" id="sec-money"><h2>' + ic('cash') + 'Money</h2><div class="grid3 money"><div class="cell"><small>Price</small><b>' + esc(money(price)) + '</b></div>' +
+      (o.cloth_received_at || cancelled ? '' : '<button type="button" class="btn block" data-action="clothrecv" style="margin-top:10px">' + ic('check', 18) + 'Mark cloth as received</button>') : '') +
+    (o.style_notes ? '<h2 style="margin-top:14px">Style notes</h2><p style="margin:0;white-space:pre-wrap">' + esc(o.style_notes) + '</p>' : '') + '</div>';
+
+  const moneyCard = '<div class="card" id="sec-money"><h2>' + ic('cash') + 'Money</h2><div class="grid3 money"><div class="cell"><small>Price</small><b>' + esc(money(price)) + '</b></div>' +
     '<div class="cell"><small>Paid</small><b>' + esc(money(paid)) + '</b></div>' +
-    '<div class="cell"><small>Balance</small><b class="' + (balance > 0 ? 'late' : 'paid') + '">' + esc(money(balance)) + '</b></div></div>' +
-    (pays.length ? '<ul class="pays">' + pays.map((p) => '<li><span>' + esc(fmtDate(p.paid_at)) + ' · ' + esc(METHOD_LABEL[p.method] || p.method) + (p.kind === 'deposit' ? ' · Deposit' : '') + '</span><b>' + esc(money(p.amount)) + '</b></li>').join('') + '</ul>' : '<p class="small muted" style="margin:10px 0 0">No payments yet.</p>') + '</div>' +
-    (balance > 0 ? '<form class="card stack" data-form="payment" novalidate><h2>' + ic('cash') + 'Record a payment</h2>' +
-      '<label class="field">' + lab('cash', 'Amount (GH₵)') + '<input id="pamt" inputmode="decimal" autocomplete="off" placeholder="' + esc(String(balance)) + '"></label>' + methodChips() +
-      '<div class="err" id="err2" role="alert"></div><button class="btn primary" type="submit">' + ic('cash', 18) + 'Record payment</button></form>' : '') +
-    '<details class="card"><summary>' + ic('list') + 'Edit price, date or notes</summary><form class="stack" data-form="orderedit" novalidate style="margin-top:12px">' +
+    '<div class="cell"><small>Balance</small><b class="' + (balance > 0 && !cancelled ? 'late' : 'paid') + '">' + esc(money(balance)) + '</b></div></div>' +
+    (pays.length ? '<ul class="pays">' + pays.map((p) => '<li><span>' + esc(fmtDate(p.paid_at)) + ' · ' + esc(METHOD_LABEL[p.method] || p.method) + (p.kind === 'deposit' ? ' · Deposit' : '') + '</span><b>' + esc(money(p.amount)) + '</b></li>').join('') + '</ul>' : '<p class="small muted" style="margin:10px 0 0">No payments yet.</p>') + '</div>';
+
+  const payForm = balance > 0 && !cancelled ? '<form class="card stack" data-form="payment" novalidate><h2>' + ic('cash') + 'Record a payment</h2>' +
+    '<label class="field">' + lab('cash', 'Amount (GH₵)') + '<input id="pamt" inputmode="decimal" autocomplete="off" placeholder="' + esc(String(balance)) + '"></label>' + methodChips() +
+    '<div class="err" id="err2" role="alert"></div><button class="btn primary" type="submit">' + ic('cash', 18) + 'Record payment</button></form>' : '';
+
+  const editCard = '<details class="card"><summary>' + ic('list') + 'Edit price, date or notes</summary><form class="stack" data-form="orderedit" novalidate style="margin-top:12px">' +
     '<label class="field">' + lab('tag', 'Price (GH₵)') + '<input id="eprice" inputmode="decimal" value="' + esc(price) + '"></label>' +
     '<label class="field">' + lab('calendar', 'Due date') + '<input id="edue" type="date" value="' + esc(o.due_date || '') + '"></label>' +
     '<label class="field">' + lab('note', 'Style notes') + '<input id="enotes" autocomplete="off" value="' + esc(o.style_notes || '') + '"></label>' +
-    '<div class="err" id="err3" role="alert"></div><button class="btn" type="submit">' + ic('check', 18) + 'Save changes</button></form></details></div>' + bottomNav('orders'));
+    '<label class="field">' + lab('chat', 'Note on the customer’s tracking page') + '<input id="enote" autocomplete="off" placeholder="e.g. Fitting is on Tuesday afternoon" value="' + esc(o.customer_message || '') + '"></label>' +
+    '<div class="err" id="err3" role="alert"></div><button class="btn" type="submit">' + ic('check', 18) + 'Save changes</button></form></details>';
+
+  const deleteBox = noPay ? '<div id="deletebox" hidden class="stack" style="margin-top:12px"><p class="small" style="margin:0"><b>Delete this order for good?</b> It will disappear from the app and cannot be brought back.</p>' +
+    '<div class="row"><button type="button" class="btn" data-action="keepdelete">Keep it</button><button type="button" class="btn danger fill" data-action="dodelete">' + ic('trash', 18) + 'Yes, delete</button></div></div>' : '';
+
+  let dangerCard;
+  if (cancelled) {
+    dangerCard = '<div class="card stack"><h2>' + ic('x') + 'Cancelled order</h2>' +
+      '<button type="button" class="btn block" data-action="reopen">' + ic('undo', 18) + 'Reopen this order</button>' +
+      (noPay ? '<button type="button" class="btn danger block" data-action="askdelete">' + ic('trash', 18) + 'Delete permanently</button>' + deleteBox
+        : '<p class="small muted" style="margin:0">This order has payments recorded, so it cannot be deleted. Cancelled orders stay on record.</p>') +
+      '<div class="err" role="alert"></div></div>';
+  } else {
+    dangerCard = '<div class="card stack"><h2>' + ic('x') + 'Cancel or delete</h2>' +
+      '<p class="small muted" style="margin:0">Cancel an order the customer no longer wants. It stays on record with its payments.' + (noPay ? ' If it was made by mistake, you can delete it instead.' : '') + '</p>' +
+      '<button type="button" class="btn danger block" data-action="askcancel">' + ic('x', 18) + 'Cancel order</button>' +
+      '<div id="cancelbox" hidden class="stack">' + (paid > 0 ? '<p class="small" style="margin:0"><b>' + esc(money(paid)) + '</b> has been paid. Any refund is handled outside the app. The payments stay on record.</p>' : '') +
+      '<label class="field">' + lab('note', 'Reason (optional, only you see it)') + '<input id="creason" autocomplete="off" placeholder="e.g. Customer changed her mind"></label>' +
+      '<div class="row"><button type="button" class="btn" data-action="keepcancel">Keep order</button><button type="button" class="btn danger fill" data-action="docancel">Yes, cancel order</button></div></div>' +
+      (noPay ? '<button type="button" class="link-btn" data-action="askdelete" style="align-self:flex-start;color:var(--danger)">' + ic('trash', 18) + 'Delete order (made by mistake)</button>' + deleteBox : '') +
+      '<div class="err" role="alert"></div></div>';
+  }
+
+  show(topbar() + '<div class="page order has-nav"><a class="link-btn" href="#/c/' + esc(o.customer_id) + '">' + ic('back', 18) + esc(cust.name) + '</a>' +
+    '<div><h1>' + esc(o.garment) + '</h1><div class="muted">for ' + esc(cust.name) + (o.due_date ? ' · Due ' + esc(fmtDate(o.due_date)) : ' · No due date') + '</div></div>' +
+    (cancelled ? '<div class="banner bad">' + ic('alert', 20) + '<div><b>Cancelled</b> on ' + esc(fmtDate(o.cancelled_at)) + (o.cancel_reason ? '<br><span class="small">' + esc(o.cancel_reason) + '</span>' : '') + '</div></div>'
+      : stepper(orderStep(ctx, idx, balance), links)) +
+    progress + (cancelled ? '' : messageCard()) + clothCard + orderMeasures(o, sets) + moneyCard + payForm + editCard + dangerCard + '</div>' + bottomNav('orders'));
 }
 
 /* ---------- measurements ---------- */
@@ -499,6 +597,7 @@ async function render() {
   if (p[0] === 'orders') return ordersView(id);
   if (p[0] === 'pick') return pickView(id);
   if (p[0] === 'o' && p[1]) return orderView(id, p[1]);
+  if (p[0] === 'track' && p[1] && api.mock) return trackPreview(id, p[1]);
   if (p[0] === 'c' && p[1] && p[2] === 'order') return newOrderStart(id, p[1]);
   if (p[0] === 'c' && p[1] && !p[2]) return customerView(id, p[1]);
   if (p[0] === 'c' && p[1] && p[2] === 'measure') return measureStart(id, p[1]);
@@ -530,6 +629,41 @@ app.addEventListener('click', async (e) => {
       const on = b.dataset.v === state.newGender;
       b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
     });
+  } else if (a === 'tpl') {
+    od.tplKey = v;
+    app.querySelectorAll('[data-action=tpl]').forEach((b) => { const on = b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    const ta = document.getElementById('mtext');
+    ta.value = fillTemplate(od.tpls[v], od.vals);
+    document.getElementById('wasend').href = waHref();
+    if (v === 'own') ta.focus();
+  } else if (a === 'copymsg') {
+    const ta = document.getElementById('mtext');
+    try { await navigator.clipboard.writeText(ta.value); } catch (ex) { ta.select(); try { document.execCommand('copy'); } catch (ex2) { /* ignore */ } }
+    t.innerHTML = ic('check', 18) + 'Copied';
+    setTimeout(() => { if (document.body.contains(t)) t.innerHTML = ic('copy', 18) + 'Copy text'; }, 1600);
+  } else if (a === 'askcancel' || a === 'keepcancel') {
+    document.getElementById('cancelbox').hidden = a === 'keepcancel';
+    if (a === 'askcancel') { document.getElementById('creason').focus(); }
+  } else if (a === 'askdelete' || a === 'keepdelete') {
+    document.getElementById('deletebox').hidden = a === 'keepdelete';
+  } else if (a === 'docancel' || a === 'reopen' || a === 'dodelete') {
+    const card = t.closest('.card');
+    app.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try {
+      if (a === 'docancel') {
+        await api.updateOrder(od.oid, { cancelled_at: new Date().toISOString(), cancel_reason: (document.getElementById('creason').value.trim() || null) });
+      } else if (a === 'reopen') {
+        await api.updateOrder(od.oid, { cancelled_at: null, cancel_reason: null });
+      } else {
+        await api.deleteOrder(od.oid);
+        location.hash = '#/orders';
+        return;
+      }
+      render();
+    } catch (ex) {
+      app.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      generalErr(card, ex.message);
+    }
   } else if (a === 'goto') {
     const el = document.getElementById(v);
     if (el) el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
@@ -584,7 +718,9 @@ app.addEventListener('click', async (e) => {
 app.addEventListener('input', (e) => {
   const t = e.target;
   if (t._ferr) clearField(t);
-  if (t.id === 'q') {
+  if (t.id === 'mtext') {
+    document.getElementById('wasend').href = waHref();
+  } else if (t.id === 'q') {
     const q = t.value.trim().toLowerCase();
     const digits = q.replace(/\D/g, '');
     const list = state.customers.filter((c) => c.name.toLowerCase().includes(q) ||
@@ -679,7 +815,9 @@ app.addEventListener('submit', async (e) => {
       if (!(pr >= 0 && pr < 1000000)) { fieldErr(el, 'Enter a number like 250.'); return showFirstError(form); }
       setBusy(form, true);
       try {
-        await api.updateOrder(od.oid, { price: pr, due_date: q('#edue').value || null, style_notes: q('#enotes').value.trim() || null });
+        const note = q('#enote').value.trim(), patch = { price: pr, due_date: q('#edue').value || null, style_notes: q('#enotes').value.trim() || null, customer_message: note || null };
+        if (note !== (od.o.customer_message || '')) patch.customer_message_at = note ? new Date().toISOString() : null;
+        await api.updateOrder(od.oid, patch);
       } catch (ex) { gen(ex.message); setBusy(form, false); return; }
       render();
     } else if (kind === 'measure') {
