@@ -30,6 +30,7 @@ const ICON = {
   back: '<path d="M15 6l-6 6 6 6"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   next: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   login: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -135,7 +136,7 @@ function banner() {
 
 function topbar() {
   return banner() + '<div class="top"><div class="brand">' + ic('scissors', 18) + esc(state.shop.name) +
-    '</div><button type="button" class="link-btn" data-action="signout">' + ic('logout', 18) + 'Sign out</button></div>';
+    '</div><div class="topact"><a class="link-btn" href="#/settings" aria-label="Shop settings">' + ic('gear', 20) + '<span class="hide-s">Settings</span></a><button type="button" class="link-btn" data-action="signout">' + ic('logout', 18) + 'Sign out</button></div></div>';
 }
 
 function updateCounts(ctx) {
@@ -235,6 +236,23 @@ function newCustomerView() {
     '<div class="err" id="err" role="alert"></div>' +
     '<div class="bar"><button class="btn" type="submit" data-next="customer">' + ic('check', 18) + 'Save</button>' +
     '<button class="btn primary" type="submit" data-next="measure">' + ic('ruler', 18) + 'Save and measure</button></div></form>');
+}
+
+function settingsView() {
+  const sh = state.shop;
+  show(topbar() + '<form class="page" data-form="shop" novalidate>' +
+    '<a class="link-btn" href="#/">' + ic('back', 18) + 'Back</a><h1>Shop settings</h1>' +
+    '<p class="muted" style="margin:0">These show on the page your customers see. Leave a box empty and that line is simply not shown.</p>' +
+    '<label class="field">' + lab('scissors', 'Shop name') + '<input id="sname" autocomplete="off" required value="' + esc(sh.name) + '"></label>' +
+    '<div class="card stack"><h2>' + ic('chat') + 'WhatsApp for customers</h2>' +
+    '<label class="field">' + lab('phone', 'Shop WhatsApp number (optional)') + '<input id="swa" type="tel" inputmode="tel" autocomplete="off" placeholder="e.g. 0244123456" value="' + esc(sh.whatsapp_number || '') + '"></label>' +
+    '<span class="small muted">Customers tap a button to message the shop on this number.</span></div>' +
+    '<div class="card stack"><h2>' + ic('cash') + 'Mobile Money for payments</h2>' +
+    '<p class="small muted" style="margin:0">This can be a different number from WhatsApp. Only fill it in if the shop takes payments on it.</p>' +
+    '<label class="field">' + lab('phone', 'MoMo number (optional)') + '<input id="smomo" type="tel" inputmode="tel" autocomplete="off" placeholder="e.g. 0244123456" value="' + esc(sh.momo_number || '') + '"></label>' +
+    '<label class="field">' + lab('user', 'Name registered on the MoMo number') + '<input id="smoname" autocomplete="off" placeholder="As it shows when someone pays" value="' + esc(sh.momo_name || '') + '"></label></div>' +
+    '<div class="err" id="err" role="alert"></div><div class="ok-note" id="saved" role="status" hidden>' + ic('check', 18) + 'Saved</div>' +
+    '<div class="bar"><button class="btn primary" type="submit">' + ic('check', 18) + 'Save</button></div></form>');
 }
 
 function setCard(s) {
@@ -438,7 +456,7 @@ function messageCard() {
   const keys = ['received', 'fitting', 'ready', 'balance', 'own'];
   const text = fillTemplate(od.tpls[od.tplKey], od.vals);
   return '<div class="card stack" id="sec-message"><h2>' + ic('chat') + 'Message the customer</h2>' +
-    '<div class="chips scroll" role="group" aria-label="Message type">' +
+    '<div class="chips" role="group" aria-label="Message type">' +
     keys.map((k) => '<button type="button" class="chip' + (k === od.tplKey ? ' on' : '') + '" data-action="tpl" data-v="' + k + '" aria-pressed="' + (k === od.tplKey) + '">' + TEMPLATE_LABEL[k] + '</button>').join('') + '</div>' +
     '<label class="field"><span class="sr">Message</span><textarea id="mtext" rows="5">' + esc(text) + '</textarea></label>' +
     '<div class="row"><a class="btn primary" id="wasend" href="https://wa.me/' + esc(waNumber(od.c.phone)) + '?text=' + esc(encodeURIComponent(text)) + '" target="_blank" rel="noopener">' + ic('chat', 18) + 'Send on WhatsApp</a>' +
@@ -519,14 +537,14 @@ async function orderView(id, oid) {
         : '<p class="small muted" style="margin:0">This order has payments recorded, so it cannot be deleted. Cancelled orders stay on record.</p>') +
       '<div class="err" role="alert"></div></div>';
   } else {
-    dangerCard = '<div class="card stack"><h2>' + ic('x') + 'Cancel or delete</h2>' +
+    dangerCard = '<details class="card" id="dangerbox"><summary>' + ic('x') + 'Cancel or delete this order</summary><div class="stack" style="margin-top:12px">' +
       '<p class="small muted" style="margin:0">Cancel an order the customer no longer wants. It stays on record with its payments.' + (noPay ? ' If it was made by mistake, you can delete it instead.' : '') + '</p>' +
       '<button type="button" class="btn danger block" data-action="askcancel">' + ic('x', 18) + 'Cancel order</button>' +
       '<div id="cancelbox" hidden class="stack">' + (paid > 0 ? '<p class="small" style="margin:0"><b>' + esc(money(paid)) + '</b> has been paid. Any refund is handled outside the app. The payments stay on record.</p>' : '') +
       '<label class="field">' + lab('note', 'Reason (optional, only you see it)') + '<input id="creason" autocomplete="off" placeholder="e.g. Customer changed her mind"></label>' +
       '<div class="row"><button type="button" class="btn" data-action="keepcancel">Keep order</button><button type="button" class="btn danger fill" data-action="docancel">Yes, cancel order</button></div></div>' +
       (noPay ? '<button type="button" class="link-btn" data-action="askdelete" style="align-self:flex-start;color:var(--danger)">' + ic('trash', 18) + 'Delete order (made by mistake)</button>' + deleteBox : '') +
-      '<div class="err" role="alert"></div></div>';
+      '<div class="err" role="alert"></div></div></details>';
   }
 
   show(topbar() + '<div class="page order has-nav"><a class="link-btn" href="#/c/' + esc(o.customer_id) + '">' + ic('back', 18) + esc(cust.name) + '</a>' +
@@ -595,6 +613,7 @@ async function render() {
   if (!p.length) return customersView(id);
   if (p[0] === 'new') return newCustomerView();
   if (p[0] === 'orders') return ordersView(id);
+  if (p[0] === 'settings') return settingsView();
   if (p[0] === 'pick') return pickView(id);
   if (p[0] === 'o' && p[1]) return orderView(id, p[1]);
   if (p[0] === 'track' && p[1] && api.mock) return trackPreview(id, p[1]);
@@ -810,6 +829,20 @@ app.addEventListener('submit', async (e) => {
       try { await api.addPayment(od.oid, { amount: amt, method: pay.method, kind: 'payment' }); }
       catch (ex) { gen(ex.message); setBusy(form, false); return; }
       render();
+    } else if (kind === 'shop') {
+      const nEl = q('#sname'), wEl = q('#swa'), mEl = q('#smomo'), mnEl = q('#smoname');
+      const name = nEl.value.trim(), wa = wEl.value.trim(), mo = mEl.value.trim(), mn = mnEl.value.trim();
+      if (name.length < 2) fieldErr(nEl, 'Enter your shop name, at least 2 letters.');
+      if (wa && wa.replace(/\D/g, '').length < 9) fieldErr(wEl, 'Enter a number with at least 9 digits, or leave it empty.');
+      if (mo && mo.replace(/\D/g, '').length < 9) fieldErr(mEl, 'Enter a number with at least 9 digits, or leave it empty.');
+      if (mo && !mn) fieldErr(mnEl, 'Add the name registered on this MoMo number, so customers can check it.');
+      if (form.querySelector('.invalid')) return showFirstError(form);
+      setBusy(form, true);
+      try { state.shop = await api.updateShop({ name, whatsapp_number: wa || null, momo_number: mo || null, momo_name: (mo && mn) || null }); }
+      catch (ex) { gen(ex.message); setBusy(form, false); return; }
+      setBusy(form, false);
+      document.querySelector('.brand').lastChild.textContent = state.shop.name;
+      const sv = q('#saved'); if (sv) sv.hidden = false;
     } else if (kind === 'orderedit') {
       const el = q('#eprice'), pr = num(el.value);
       if (!(pr >= 0 && pr < 1000000)) { fieldErr(el, 'Enter a number like 250.'); return showFirstError(form); }

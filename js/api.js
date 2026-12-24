@@ -50,11 +50,17 @@ async function realApi() {
       await sb.auth.signOut();
     },
     async getShop() {
-      const { data, error } = await sb.from('shop_members').select('shop_id, shops(id, name)').limit(1);
+      const { data, error } = await sb.from('shop_members').select('shop_id, shops(id, name, whatsapp_number, momo_number, momo_name)').limit(1);
       check(error, 'Could not load your shop.');
       if (!data || !data.length || !data[0].shops) return null;
       shopId = data[0].shops.id;
-      return { id: shopId, name: data[0].shops.name };
+      const sh = data[0].shops;
+      return { id: shopId, name: sh.name, whatsapp_number: sh.whatsapp_number || '', momo_number: sh.momo_number || '', momo_name: sh.momo_name || '' };
+    },
+    async updateShop(patch) {
+      const { error } = await sb.from('shops').update(patch).eq('id', shopId);
+      check(error, 'Could not save the shop details.');
+      return this.getShop();
     },
     async createShop(name) {
       const { error } = await sb.rpc('create_my_shop', { p_name: name });
@@ -177,6 +183,7 @@ function mockApi() {
     },
     async signOut() { user = null; },
     async getShop() { await wait(); return shop; },
+    async updateShop(patch) { await wait(); shop = Object.assign({}, shop, patch); return shop; },
     async createShop(name) {
       await wait(); shop = { id: 's1', name };
       stages = ['Order received', 'Measurements confirmed', 'Cutting', 'Sewing', 'Fitting', 'Ready to collect', 'Collected']
@@ -235,7 +242,7 @@ function mockApi() {
       const mine = payments.filter(p => p.order_id === o.id);
       const paid = mine.reduce((t, p) => t + p.amount, 0);
       return {
-        shop_name: shop.name, whatsapp_number: '0244000000', momo_number: '0244000000', momo_name: shop.name,
+        shop_name: shop.name, whatsapp_number: shop.whatsapp_number || null, momo_number: shop.momo_number || null, momo_name: shop.momo_name || null,
         first_name: c.name.split(' ')[0], garment: o.garment, due_date: o.due_date,
         stages: visible.map(s => ({ name: s.name, done: !!vis && s.position < vis.position, current: !!vis && s.id === vis.id, date: null })),
         message: o.customer_message || null, message_at: o.customer_message_at || null,
