@@ -337,6 +337,18 @@ async function uploadPhotos(fileList) {
   say(failed ? failed + ' of ' + files.length + ' pictures could not be added. Check the connection and try again.' : '');
 }
 
+function addPending(fileList) {
+  const files = Array.from(fileList || []).filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(f.name));
+  state.pendingPhotos = (state.pendingPhotos || []).concat(files);
+  renderPending();
+}
+function renderPending() {
+  const g = document.getElementById('npgrid');
+  if (!g) return;
+  g.innerHTML = (state.pendingPhotos || []).map((f, i) => '<div class="pthumb pending"><img src="' + esc(URL.createObjectURL(f)) + '" alt="Photo ' + (i + 1) + ' to add">' +
+    '<button type="button" class="pdel" data-action="rmpending" data-v="' + i + '" aria-label="Remove photo ' + (i + 1) + '">' + ic('x', 14) + '</button></div>').join('');
+}
+
 function openPhoto(i) {
   const p = photos[i];
   if (!p) return;
@@ -354,17 +366,19 @@ function closePhoto() { const l = document.getElementById('lightbox'); if (l) l.
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhoto(); });
 app.addEventListener('change', (e) => {
   if (e.target.id === 'pfile') { const f = Array.from(e.target.files || []); e.target.value = ''; uploadPhotos(f); }
+  if (e.target.id === 'npfile') { const f = Array.from(e.target.files || []); e.target.value = ''; addPending(f); }
 });
 app.addEventListener('dragover', (e) => {
-  const c = e.target.closest && e.target.closest('#photocard');
+  const c = e.target.closest && e.target.closest('#photocard, #npcard');
   if (c && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) { e.preventDefault(); c.classList.add('drop'); }
 });
-app.addEventListener('dragleave', (e) => { const c = document.getElementById('photocard'); if (c && !c.contains(e.relatedTarget)) c.classList.remove('drop'); });
+app.addEventListener('dragleave', (e) => { const c = e.target.closest && e.target.closest('#photocard, #npcard'); if (c && !c.contains(e.relatedTarget)) c.classList.remove('drop'); });
 app.addEventListener('drop', (e) => {
-  const c = e.target.closest && e.target.closest('#photocard');
+  const c = e.target.closest && e.target.closest('#photocard, #npcard');
   if (!c) return;
   e.preventDefault(); c.classList.remove('drop');
-  if (document.getElementById('pfile')) uploadPhotos(e.dataTransfer.files);
+  if (c.id === 'npcard') addPending(e.dataTransfer.files);
+  else if (document.getElementById('pfile')) uploadPhotos(e.dataTransfer.files);
 });
 
 function setCard(s) {
@@ -475,7 +489,7 @@ async function newOrderStart(id, cid) {
   try { [c, stages] = await Promise.all([api.getCustomer(cid), api.listStages()]); } catch (e) { if (id === renderId) errorView(e.message); return; }
   if (id !== renderId) return;
   if (!c) { location.hash = '#/'; return; }
-  pay = { method: 'cash' }; cloth = 'customer';
+  pay = { method: 'cash' }; cloth = 'customer'; state.pendingPhotos = [];
   const names = GARMENTS[groupFor(c.gender)];
   show(topbar() + '<form class="page" data-form="neworder" novalidate>' +
     '<a class="link-btn" href="#/c/' + esc(c.id) + '">' + ic('back', 18) + '' + esc(c.name) + '</a><h1>New order</h1>' +
@@ -493,7 +507,12 @@ async function newOrderStart(id, cid) {
     '<div class="card stack"><h2>' + ic('tag') + 'Which cloth is this?</h2>' +
     '<label class="field">' + lab('note', 'Describe the cloth (optional)') + '<input id="ocdesc" autocomplete="off" placeholder="e.g. blue wax print, small tear at the edge"></label>' +
     '<label class="field">' + lab('tag', 'Your own tag or label (optional)') + '<input id="octag" autocomplete="off" placeholder="e.g. blue tape, T-7"></label>' +
-    '<span class="small muted">The order number is added automatically. Write it on the cloth tag.</span></div>' +
+    '<span class="small muted">The order number is added automatically. Write it on the cloth tag.</span>' +
+    '<div id="npcard" class="stack"><label class="btn block" for="npfile">' + ic('camera', 18) + 'Add photo of the cloth</label>' +
+    '<input id="npfile" class="sr" type="file" accept="image/*" multiple>' +
+    '<div id="npgrid" class="pgrid"></div>' +
+    '<p class="small muted dropnote" style="margin:0">On a computer you can also drag pictures here. They are saved with the order.</p>' +
+    '<div class="small muted" id="npstat" role="status"></div></div></div>' +
     '<label class="field">' + lab('tag', 'Price (GH₵)') + '<input id="oprice" inputmode="decimal" autocomplete="off" placeholder="0"></label>' +
     '<label class="field">' + lab('calendar', 'Due date (optional)') + '<input id="odue" type="date" min="' + todayIso() + '"></label>' +
     '<div class="card stack"><h2>' + ic('cash') + 'Deposit (optional)</h2>' +
@@ -677,6 +696,7 @@ async function orderView(id, oid) {
     progress + (cancelled ? '' : messageCard()) + clothCard + photosCard(cancelled) + orderMeasures(o, sets) + moneyCard + payForm + editCard + dangerCard + '</div>' + bottomNav('orders'));
   photos = [];
   loadPhotos(id, oid);
+  if (state.flash) { const pe = document.getElementById('perr'); if (pe) pe.textContent = state.flash; state.flash = ''; }
 }
 
 /* ---------- measurements ---------- */
@@ -829,6 +849,8 @@ app.addEventListener('click', async (e) => {
     t.disabled = true;
     try { await api.updateOrder(od.oid, { stage_id: target.id }); render(); }
     catch (ex) { t.disabled = false; const el = document.getElementById('err'); if (el) el.textContent = ex.message; }
+  } else if (a === 'rmpending') {
+    state.pendingPhotos.splice(Number(v), 1); renderPending();
   } else if (a === 'showcust' || a === 'hidecust') {
     state.showAllCust = a === 'showcust';
     const qi = document.getElementById('q');
@@ -966,6 +988,16 @@ app.addEventListener('submit', async (e) => {
         if (dep > 0) {
           try { await api.addPayment(row.id, { amount: dep, method: pay.method, kind: 'deposit' }); }
           catch (ex) { alert_(ex); }
+        }
+        const pend = state.pendingPhotos || [];
+        if (pend.length) {
+          let bad = 0;
+          for (let i = 0; i < pend.length; i++) {
+            const st = document.getElementById('npstat'); if (st) st.textContent = 'Adding photo ' + (i + 1) + ' of ' + pend.length + '…';
+            try { await api.addPhoto(row.id, await shrinkPhoto(pend[i])); } catch (ex) { bad++; }
+          }
+          if (bad) state.flash = bad + ' of ' + pend.length + ' pictures could not be added. Add them again here.';
+          state.pendingPhotos = [];
         }
       } finally { setBusy(form, false); }
       location.hash = '#/o/' + row.id;
