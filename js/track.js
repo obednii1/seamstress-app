@@ -37,7 +37,7 @@ export function trackingHtml(d) {
   const finished = !!(cur && first && cur.name === first.name);
   const money = Number(d.price) > 0;
   let html = '<div class="top"><div class="brand">' + tIc('scissors', 18) + tEsc(d.shop_name) + '</div></div><div class="page tpage">' +
-    '<div><h1>Hello ' + tEsc(d.first_name) + '</h1><div class="muted">Your ' + tEsc(d.garment) + '</div>' +
+    '<div><h1>Hello ' + tEsc(d.first_name) + '</h1><div class="muted">Your ' + tEsc(d.garment) + (d.order_no ? ' · Order #' + String(d.order_no).padStart(4, '0') : '') + '</div>' +
     (d.due_date && !d.cancelled ? '<div class="due">' + tIc('calendar', 18) + 'Expected ready: <b>' + tEsc(tDate(d.due_date)) + '</b></div>' : '') + '</div>';
   if (d.cancelled) {
     html += '<div class="banner bad">' + tIc('alert', 20) + '<div><b>This order has been cancelled.</b><br>Please contact ' + tEsc(d.shop_name) + ' if you have any questions.</div></div>';
@@ -71,7 +71,7 @@ export function trackingHtml(d) {
 // Sample order for testing on your own computer: http://localhost:PORT/track.html?mock=1
 const SAMPLE = {
   shop_name: 'Nachris Fashion', whatsapp_number: '0244000000', momo_number: '0244000000', momo_name: 'Nachris Fashion',
-  first_name: 'Ama', garment: 'Kaba and slit', due_date: '2026-12-24',
+  first_name: 'Ama', order_no: 42, garment: 'Kaba and slit', due_date: '2026-12-24',
   stages: [
     { name: 'Order received', done: true, current: false, date: '2026-12-18T10:00:00Z' },
     { name: 'Cutting', done: true, current: false, date: '2026-12-19T09:00:00Z' },

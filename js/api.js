@@ -93,7 +93,7 @@ async function realApi() {
       return data || [];
     },
     async listOrders(customerId) {
-      let q = sb.from('orders').select('id, customer_id, stage_id, garment, due_date, price, cloth_source, cancelled_at, created_at');
+      let q = sb.from('orders').select('id, order_no, customer_id, stage_id, garment, due_date, price, cloth_source, cloth_description, cloth_tag, cancelled_at, created_at');
       if (customerId) q = q.eq('customer_id', customerId);
       const { data, error } = await q.order('created_at', { ascending: false });
       check(error, 'Could not load orders.');
@@ -106,7 +106,7 @@ async function realApi() {
     },
     async getOrder(id) {
       const { data, error } = await sb.from('orders')
-        .select('id, customer_id, stage_id, garment, style_notes, cloth_source, cloth_received_at, cloth_amount, price, due_date, customer_message, customer_message_at, cancelled_at, cancel_reason, track_token, created_at')
+        .select('id, order_no, customer_id, stage_id, garment, style_notes, cloth_source, cloth_description, cloth_tag, cloth_received_at, cloth_amount, price, due_date, customer_message, customer_message_at, cancelled_at, cancel_reason, track_token, created_at')
         .eq('id', id).maybeSingle();
       check(error, 'Could not load this order.');
       return data;
@@ -115,6 +115,7 @@ async function realApi() {
       const { data, error } = await sb.from('orders').insert({
         shop_id: shopId, customer_id: o.customer_id, stage_id: o.stage_id, garment: o.garment,
         style_notes: o.style_notes || null, cloth_source: o.cloth_source,
+        cloth_description: o.cloth_description || null, cloth_tag: o.cloth_tag || null,
         cloth_received_at: o.cloth_received_at || null, cloth_amount: o.cloth_amount || null,
         price: o.price, due_date: o.due_date || null
       }).select('id').single();
@@ -216,7 +217,8 @@ function mockApi() {
     async getOrder(oid) { await wait(); return orders.find(o => o.id === oid) || null; },
     async addOrder(o) {
       await wait();
-      const row = { id: id(), customer_id: o.customer_id, stage_id: o.stage_id, garment: o.garment, style_notes: o.style_notes || null,
+      const row = { id: id(), order_no: orders.reduce((m, x) => Math.max(m, x.order_no || 0), 0) + 1, customer_id: o.customer_id, stage_id: o.stage_id, garment: o.garment, style_notes: o.style_notes || null,
+        cloth_description: o.cloth_description || null, cloth_tag: o.cloth_tag || null,
         cloth_source: o.cloth_source, cloth_received_at: o.cloth_received_at || null, cloth_amount: o.cloth_amount || null,
         price: o.price, due_date: o.due_date || null, cancelled_at: null, cancel_reason: null, customer_message: null, customer_message_at: null,
         track_token: 'mocktoken-' + n + '-' + Math.random().toString(36).slice(2), created_at: new Date(Date.now() + orders.length).toISOString() };
@@ -243,7 +245,7 @@ function mockApi() {
       const paid = mine.reduce((t, p) => t + p.amount, 0);
       return {
         shop_name: shop.name, whatsapp_number: shop.whatsapp_number || null, momo_number: shop.momo_number || null, momo_name: shop.momo_name || null,
-        first_name: c.name.split(' ')[0], garment: o.garment, due_date: o.due_date,
+        first_name: c.name.split(' ')[0], order_no: o.order_no, garment: o.garment, due_date: o.due_date,
         stages: visible.map(s => ({ name: s.name, done: !!vis && s.position < vis.position, current: !!vis && s.id === vis.id, date: null })),
         message: o.customer_message || null, message_at: o.customer_message_at || null,
         price: o.price, paid, balance: o.price - paid,

@@ -297,6 +297,8 @@ async function loadOrders(customerId) {
   return ctx;
 }
 
+function ono(o) { return o && o.order_no ? '#' + String(o.order_no).padStart(4, '0') : ''; }
+
 function orderItem(o, ctx, names) {
   const st = ctx.stages.find((x) => x.id === o.stage_id);
   const done = !!(st && ctx.last && st.id === ctx.last.id);
@@ -304,9 +306,9 @@ function orderItem(o, ctx, names) {
   const cancelled = !!o.cancelled_at;
   const overdue = !done && !cancelled && o.due_date && o.due_date < todayIso();
   const title = names ? (names[o.customer_id] || 'Customer') : o.garment;
-  const sub = (names ? o.garment + ' · ' : '') + (st ? st.name : '');
+  const sub = (ono(o) ? ono(o) + ' · ' : '') + (names ? o.garment + ' · ' : '') + (st ? st.name : '');
   if (cancelled) {
-    return '<a class="item cancelled" href="#/o/' + esc(o.id) + '"><div><b>' + esc(title) + '</b><span>' + esc(names ? o.garment : 'Cancelled') + '</span></div>' +
+    return '<a class="item cancelled" href="#/o/' + esc(o.id) + '"><div><b>' + esc(title) + '</b><span>' + esc((ono(o) ? ono(o) + ' · ' : '') + (names ? o.garment : 'Cancelled')) + '</span></div>' +
       '<div class="right"><span class="tag gray">Cancelled</span></div></a>';
   }
   return '<a class="item" href="#/o/' + esc(o.id) + '"><div><b>' + esc(title) + '</b><span>' + esc(sub) + '</span></div>' +
@@ -325,15 +327,17 @@ async function ordersView(id) {
   customers.forEach((c) => { names[c.id] = c.name; });
   const lastId = ctx.last && ctx.last.id;
   let list = state.showAll ? ctx.orders.slice() : ctx.orders.filter((o) => o.stage_id !== lastId && !o.cancelled_at);
+  state.octx = { ctx, names };
   if (!state.showAll) list.sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || a.created_at.localeCompare(b.created_at));
   show(topbar() + '<div class="page has-nav"><h1>Orders</h1>' +
     (counts.urgent || counts.active ? '<p class="summary">' + (counts.overdue ? '<b class="late">' + counts.overdue + ' overdue</b> · ' : '') +
       (counts.urgent - counts.overdue > 0 ? '<b class="soon">' + (counts.urgent - counts.overdue) + ' due within 3 days</b> · ' : '') + counts.active + ' in progress</p>' : '') +
+    (ctx.orders.length > 3 ? '<label class="field search"><span class="sr">Search orders</span>' + ic('search', 18) + '<input id="oq" type="search" placeholder="Search name, number or tag" autocomplete="off"></label>' : '') +
     '<div class="chips" role="group" aria-label="Show">' +
     '<button type="button" class="chip' + (!state.showAll ? ' on' : '') + '" data-action="showall" data-v="0" aria-pressed="' + !state.showAll + '">In progress</button>' +
     '<button type="button" class="chip' + (state.showAll ? ' on' : '') + '" data-action="showall" data-v="1" aria-pressed="' + state.showAll + '">All orders</button></div>' +
-    (list.length ? '<div class="list">' + list.map((o) => orderItem(o, ctx, names)).join('') + '</div>'
-      : empty('orders', ctx.orders.length ? 'Nothing in progress.' : 'No orders yet. Tap New order to add the first one.')) +
+    '<div id="olist">' + (list.length ? '<div class="list">' + list.map((o) => orderItem(o, ctx, names)).join('') + '</div>'
+      : empty('orders', ctx.orders.length ? 'Nothing in progress.' : 'No orders yet. Tap New order to add the first one.')) + '</div>' +
     '</div>' + bottomNav('orders'));
 }
 
@@ -374,6 +378,10 @@ async function newOrderStart(id, cid) {
     '<div id="clothown" class="card stack"><label class="check"><input type="checkbox" id="orecv" checked> Cloth already received</label>' +
     '<label class="field">' + lab('ruler', 'How much cloth? (optional)') + '<input id="oamount" autocomplete="off" placeholder="e.g. 4 yards"></label></div>' +
     '<div id="clothshop" class="card" hidden><span class="small muted">Include the cost of the cloth in the price below.</span></div>' +
+    '<div class="card stack"><h2>' + ic('tag') + 'Which cloth is this?</h2>' +
+    '<label class="field">' + lab('note', 'Describe the cloth (optional)') + '<input id="ocdesc" autocomplete="off" placeholder="e.g. blue wax print, small tear at the edge"></label>' +
+    '<label class="field">' + lab('tag', 'Your own tag or label (optional)') + '<input id="octag" autocomplete="off" placeholder="e.g. blue tape, T-7"></label>' +
+    '<span class="small muted">The order number is added automatically. Write it on the cloth tag.</span></div>' +
     '<label class="field">' + lab('tag', 'Price (GH₵)') + '<input id="oprice" inputmode="decimal" autocomplete="off" placeholder="0"></label>' +
     '<label class="field">' + lab('calendar', 'Due date (optional)') + '<input id="odue" type="date" min="' + todayIso() + '"></label>' +
     '<div class="card stack"><h2>' + ic('cash') + 'Deposit (optional)</h2>' +
@@ -508,6 +516,7 @@ async function orderView(id, oid) {
   const clothCard = '<div class="card"><h2>' + ic('scissors') + 'Cloth</h2><p style="margin:0">' + (own ? 'Customer’s own cloth' : 'Shop provides the cloth') + '</p>' +
     (own ? '<p class="small muted" style="margin:4px 0 0">' + (o.cloth_received_at ? 'Received ' + esc(fmtDate(o.cloth_received_at)) : 'Not received yet') + (o.cloth_amount ? ' · ' + esc(o.cloth_amount) : '') + '</p>' +
       (o.cloth_received_at || cancelled ? '' : '<button type="button" class="btn block" data-action="clothrecv" style="margin-top:10px">' + ic('check', 18) + 'Mark cloth as received</button>') : '') +
+    (o.cloth_description || o.cloth_tag ? '<p style="margin:10px 0 0;white-space:pre-wrap">' + esc(o.cloth_description || '') + '</p>' + (o.cloth_tag ? '<p class="small muted" style="margin:4px 0 0">' + ic('tag', 14) + ' Tag: <b>' + esc(o.cloth_tag) + '</b></p>' : '') : '') +
     (o.style_notes ? '<h2 style="margin-top:14px">Style notes</h2><p style="margin:0;white-space:pre-wrap">' + esc(o.style_notes) + '</p>' : '') + '</div>';
 
   const moneyCard = '<div class="card" id="sec-money"><h2>' + ic('cash') + 'Money</h2><div class="grid3 money"><div class="cell"><small>Price</small><b>' + esc(money(price)) + '</b></div>' +
@@ -519,10 +528,12 @@ async function orderView(id, oid) {
     '<label class="field">' + lab('cash', 'Amount (GH₵)') + '<input id="pamt" inputmode="decimal" autocomplete="off" placeholder="' + esc(String(balance)) + '"></label>' + methodChips() +
     '<div class="err" id="err2" role="alert"></div><button class="btn primary" type="submit">' + ic('cash', 18) + 'Record payment</button></form>' : '';
 
-  const editCard = '<details class="card"><summary>' + ic('list') + 'Edit price, date or notes</summary><form class="stack" data-form="orderedit" novalidate style="margin-top:12px">' +
+  const editCard = '<details class="card"><summary>' + ic('list') + 'Edit price, date, cloth or notes</summary><form class="stack" data-form="orderedit" novalidate style="margin-top:12px">' +
     '<label class="field">' + lab('tag', 'Price (GH₵)') + '<input id="eprice" inputmode="decimal" value="' + esc(price) + '"></label>' +
     '<label class="field">' + lab('calendar', 'Due date') + '<input id="edue" type="date" value="' + esc(o.due_date || '') + '"></label>' +
     '<label class="field">' + lab('note', 'Style notes') + '<input id="enotes" autocomplete="off" value="' + esc(o.style_notes || '') + '"></label>' +
+    '<label class="field">' + lab('note', 'Cloth description') + '<input id="ecdesc" autocomplete="off" value="' + esc(o.cloth_description || '') + '"></label>' +
+    '<label class="field">' + lab('tag', 'Cloth tag or label') + '<input id="ectag" autocomplete="off" value="' + esc(o.cloth_tag || '') + '"></label>' +
     '<label class="field">' + lab('chat', 'Note on the customer’s tracking page') + '<input id="enote" autocomplete="off" placeholder="e.g. Fitting is on Tuesday afternoon" value="' + esc(o.customer_message || '') + '"></label>' +
     '<div class="err" id="err3" role="alert"></div><button class="btn" type="submit">' + ic('check', 18) + 'Save changes</button></form></details>';
 
@@ -548,7 +559,7 @@ async function orderView(id, oid) {
   }
 
   show(topbar() + '<div class="page order has-nav"><a class="link-btn" href="#/c/' + esc(o.customer_id) + '">' + ic('back', 18) + esc(cust.name) + '</a>' +
-    '<div><h1>' + esc(o.garment) + '</h1><div class="muted">for ' + esc(cust.name) + (o.due_date ? ' · Due ' + esc(fmtDate(o.due_date)) : ' · No due date') + '</div></div>' +
+    '<div><h1>' + esc(o.garment) + (ono(o) ? ' <span class="ono">' + ono(o) + '</span>' : '') + '</h1><div class="muted">for ' + esc(cust.name) + (o.due_date ? ' · Due ' + esc(fmtDate(o.due_date)) : ' · No due date') + '</div></div>' +
     (cancelled ? '<div class="banner bad">' + ic('alert', 20) + '<div><b>Cancelled</b> on ' + esc(fmtDate(o.cancelled_at)) + (o.cancel_reason ? '<br><span class="small">' + esc(o.cancel_reason) + '</span>' : '') + '</div></div>'
       : stepper(orderStep(ctx, idx, balance), links)) +
     progress + (cancelled ? '' : messageCard()) + clothCard + orderMeasures(o, sets) + moneyCard + payForm + editCard + dangerCard + '</div>' + bottomNav('orders'));
@@ -739,6 +750,18 @@ app.addEventListener('input', (e) => {
   if (t._ferr) clearField(t);
   if (t.id === 'mtext') {
     document.getElementById('wasend').href = waHref();
+  } else if (t.id === 'oq' && state.octx) {
+    const { ctx, names } = state.octx, term = t.value.trim().toLowerCase().replace(/^#/, '');
+    const lastId = ctx.last && ctx.last.id;
+    let rows = ctx.orders;
+    if (term) {
+      rows = rows.filter((o) => [names[o.customer_id], o.garment, o.cloth_tag, o.cloth_description, String(o.order_no || ''), String(o.order_no || '').padStart(4, '0')]
+        .some((v) => v && String(v).toLowerCase().includes(term)));
+    } else if (!state.showAll) {
+      rows = rows.filter((o) => o.stage_id !== lastId && !o.cancelled_at)
+        .sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || a.created_at.localeCompare(b.created_at));
+    }
+    document.getElementById('olist').innerHTML = rows.length ? '<div class="list">' + rows.map((o) => orderItem(o, ctx, names)).join('') + '</div>' : empty('search', 'No orders match.');
   } else if (t.id === 'q') {
     const q = t.value.trim().toLowerCase();
     const digits = q.replace(/\D/g, '');
@@ -812,7 +835,7 @@ app.addEventListener('submit', async (e) => {
         row = await api.addOrder({
           customer_id: od.cid, stage_id: od.stage.id, garment, style_notes: q('#onotes').value.trim(),
           cloth_source: cloth, cloth_received_at: own && q('#orecv').checked ? new Date().toISOString() : null,
-          cloth_amount: own ? q('#oamount').value.trim() : '', price, due_date: q('#odue').value
+          cloth_amount: own ? q('#oamount').value.trim() : '', cloth_description: q('#ocdesc').value.trim(), cloth_tag: q('#octag').value.trim(), price, due_date: q('#odue').value
         });
         if (dep > 0) {
           try { await api.addPayment(row.id, { amount: dep, method: pay.method, kind: 'deposit' }); }
@@ -848,7 +871,7 @@ app.addEventListener('submit', async (e) => {
       if (!(pr >= 0 && pr < 1000000)) { fieldErr(el, 'Enter a number like 250.'); return showFirstError(form); }
       setBusy(form, true);
       try {
-        const note = q('#enote').value.trim(), patch = { price: pr, due_date: q('#edue').value || null, style_notes: q('#enotes').value.trim() || null, customer_message: note || null };
+        const note = q('#enote').value.trim(), patch = { price: pr, due_date: q('#edue').value || null, style_notes: q('#enotes').value.trim() || null, cloth_description: q('#ecdesc').value.trim() || null, cloth_tag: q('#ectag').value.trim() || null, customer_message: note || null };
         if (note !== (od.o.customer_message || '')) patch.customer_message_at = note ? new Date().toISOString() : null;
         await api.updateOrder(od.oid, patch);
       } catch (ex) { gen(ex.message); setBusy(form, false); return; }

@@ -223,3 +223,5 @@ textarea { max-width: 100%; }
 .topact { display: flex; align-items: center; gap: 4px; }
 .ok-note { display: flex; align-items: center; gap: 6px; color: var(--ok); font-weight: 600; }
 @media (max-width: 400px) { .hide-s { display: none; } }
+
+.ono { font-size: 15px; font-weight: 600; color: var(--muted, #6b6259); margin-left: 6px; white-space: nowrap; }
