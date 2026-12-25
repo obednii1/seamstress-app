@@ -225,3 +225,19 @@ textarea { max-width: 100%; }
 @media (max-width: 400px) { .hide-s { display: none; } }
 
 .ono { font-size: 15px; font-weight: 600; color: var(--muted, #6b6259); margin-left: 6px; white-space: nowrap; }
+
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.pthumb { padding: 0; border: 1px solid var(--line, #e4dcd2); border-radius: 12px; overflow: hidden; aspect-ratio: 1; background: #eee; cursor: pointer; }
+.pthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#photocard.drop { outline: 2px dashed var(--accent); outline-offset: -6px; }
+label.btn { cursor: pointer; }
+input.sr:focus-visible + .dropnote, label.btn:focus-within { outline: 2px solid var(--accent); }
+.lightbox { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .93); display: flex; flex-direction: column; gap: 10px; padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px)); }
+.lightbox .lbbar { display: flex; justify-content: space-between; align-items: center; color: #fff; }
+.lightbox .lbbar .link-btn { color: #fff; }
+.lightbox .lbnav { display: flex; align-items: center; gap: 4px; }
+.lightbox img { flex: 1; min-height: 0; max-width: 100%; object-fit: contain; margin: 0 auto; }
+.lightbox .lbfoot { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.lightbox .flip svg { transform: scaleX(-1); }
+
+@media (hover: none) { .dropnote { display: none; } }

@@ -31,6 +31,7 @@ const ICON = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   next: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   login: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -202,6 +203,22 @@ function setupView() {
     '<button class="link-btn" type="button" data-action="signout">Sign out</button></form>');
 }
 
+// The list stays hidden until she searches, so names are not on show to people standing nearby.
+function customerResults(raw) {
+  const q = String(raw || '').trim().toLowerCase(), digits = q.replace(/\D/g, '');
+  if (q.length >= 2) {
+    return '<div class="list">' + customerItems(state.customers.filter((c) => c.name.toLowerCase().includes(q) ||
+      (digits.length >= 2 && String(c.phone).replace(/\D/g, '').includes(digits)))) + '</div>';
+  }
+  if (state.showAllCust) {
+    return '<button type="button" class="link-btn" data-action="hidecust" style="align-self:flex-start">' + ic('x', 16) + 'Hide the list</button>' +
+      '<div class="list">' + customerItems(state.customers) + '</div>';
+  }
+  const n = state.customers.length;
+  return '<div class="empty">' + ic('search', 28) + '<p>' + (n ? 'Type a name or phone number to find a customer.' : 'No customers yet. Tap New customer to add the first one.') + '</p>' +
+    (n ? '<p class="small muted" style="margin:0">' + n + ' saved</p><button type="button" class="btn small" data-action="showcust">' + ic('users', 18) + 'Show everyone</button>' : '') + '</div>';
+}
+
 function customerItems(list) {
   if (!list.length) return empty('users', state.customers.length ? 'No customer matches that search.' : 'No customers yet. Tap New customer to add the first one.');
   return list.map((c) =>
@@ -215,10 +232,10 @@ async function customersView(id) {
     [state.customers] = await Promise.all([api.listCustomers(), loadOrders().catch(() => null)]);
   } catch (e) { if (id === renderId) errorView(e.message); return; }
   if (id !== renderId) return;
-  state.listMode = 'customers';
+  state.listMode = 'customers'; state.showAllCust = false;
   show(topbar() + '<div class="page has-nav"><div class="head"><h1>Customers</h1><a class="btn small" href="#/new">' + ic('userplus', 18) + 'New customer</a></div>' +
     '<label class="field search"><span class="sr">Search customers</span>' + ic('search', 18) + '<input id="q" type="search" placeholder="Search by name or phone" autocomplete="off"></label>' +
-    '<div class="list" id="list">' + customerItems(state.customers) + '</div></div>' +
+    '<div id="list" class="stack">' + customerResults('') + '</div></div>' +
     bottomNav('customers'));
 }
 
@@ -254,6 +271,101 @@ function settingsView() {
     '<div class="err" id="err" role="alert"></div><div class="ok-note" id="saved" role="status" hidden>' + ic('check', 18) + 'Saved</div>' +
     '<div class="bar"><button class="btn primary" type="submit">' + ic('check', 18) + 'Save</button></div></form>');
 }
+
+/* ---------- photos of the cloth ---------- */
+let photos = [];
+const MAX_PHOTO_PX = 1280;
+
+function photosCard(cancelled) {
+  return '<div class="card stack" id="photocard"><h2>' + ic('camera') + 'Photos of the cloth</h2>' +
+    '<div id="photogrid" class="pgrid"><span class="small muted">Loading photos…</span></div>' +
+    (cancelled ? '' : '<label class="btn block" for="pfile">' + ic('camera', 18) + 'Add photo</label>' +
+      '<input id="pfile" class="sr" type="file" accept="image/*" multiple>' +
+      '<p class="small muted dropnote" style="margin:0">On a computer you can also drag pictures onto this box.</p>') +
+    '<div class="err" id="perr" role="alert"></div></div>';
+}
+
+function renderPhotoGrid() {
+  const g = document.getElementById('photogrid');
+  if (!g) return;
+  g.innerHTML = photos.length ? photos.map((p, i) => '<button type="button" class="pthumb" data-action="photoopen" data-v="' + i + '" aria-label="Open photo ' + (i + 1) + '"><img src="' + esc(p.url) + '" alt="Cloth photo ' + (i + 1) + '"></button>').join('')
+    : '<span class="small muted">No photos yet.</span>';
+}
+
+async function loadPhotos(id, oid) {
+  try {
+    const list = await api.listPhotos(oid);
+    if (id !== renderId) return;
+    photos = list; renderPhotoGrid();
+  } catch (ex) {
+    const g = document.getElementById('photogrid');
+    if (id === renderId && g) g.innerHTML = '<span class="small" style="color:var(--danger)">' + esc(ex.message) + '</span>';
+  }
+}
+
+async function shrinkPhoto(file) {
+  let img;
+  try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch (e) {
+    img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('bad picture')); im.src = URL.createObjectURL(file); });
+  }
+  const w = img.width || img.naturalWidth, h = img.height || img.naturalHeight, k = Math.min(1, MAX_PHOTO_PX / Math.max(w, h));
+  const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.8));
+  if (!blob) throw new Error('bad picture');
+  return blob;
+}
+
+async function uploadPhotos(fileList) {
+  const err = document.getElementById('perr'), oid = od && od.oid;
+  const say = (m) => { const e = document.getElementById('perr'); if (e) e.textContent = m; };
+  const files = Array.from(fileList || []).filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(f.name));
+  if (!oid || !err) return;
+  if (!files.length) return say('Choose a picture file, such as a JPG or PNG.');
+  if (navigator.onLine === false) return say('No internet connection. Try again when you are back online.');
+  let failed = 0;
+  for (let i = 0; i < files.length; i++) {
+    say('Adding photo ' + (i + 1) + ' of ' + files.length + '…');
+    try {
+      if (files[i].size > 40 * 1024 * 1024) throw new Error('too big');
+      await api.addPhoto(oid, await shrinkPhoto(files[i]));
+    } catch (ex) { failed++; }
+  }
+  if (!od || od.oid !== oid) return;
+  try { photos = await api.listPhotos(oid); renderPhotoGrid(); } catch (ex) { /* the old grid stays */ }
+  say(failed ? failed + ' of ' + files.length + ' pictures could not be added. Check the connection and try again.' : '');
+}
+
+function openPhoto(i) {
+  const p = photos[i];
+  if (!p) return;
+  closePhoto();
+  app.insertAdjacentHTML('beforeend', '<div class="lightbox" id="lightbox" role="dialog" aria-label="Photo">' +
+    '<div class="lbbar"><span>' + (i + 1) + ' of ' + photos.length + '</span><div class="lbnav">' +
+    (i > 0 ? '<button type="button" class="link-btn" data-action="photoopen" data-v="' + (i - 1) + '" aria-label="Previous photo">' + ic('back', 22) + '</button>' : '') +
+    (i < photos.length - 1 ? '<button type="button" class="link-btn flip" data-action="photoopen" data-v="' + (i + 1) + '" aria-label="Next photo">' + ic('back', 22) + '</button>' : '') +
+    '<button type="button" class="link-btn" data-action="photoclose">' + ic('x', 20) + 'Close</button></div></div>' +
+    '<img src="' + esc(p.url) + '" alt="Cloth photo ' + (i + 1) + '">' +
+    '<div class="lbfoot" id="lbfoot">' + (od && od.o && od.o.cancelled_at ? '' : '<button type="button" class="btn" data-action="photoask" data-v="' + i + '">' + ic('trash', 18) + 'Delete photo</button>') + '</div></div>');
+}
+function closePhoto() { const l = document.getElementById('lightbox'); if (l) l.remove(); }
+
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhoto(); });
+app.addEventListener('change', (e) => {
+  if (e.target.id === 'pfile') { const f = Array.from(e.target.files || []); e.target.value = ''; uploadPhotos(f); }
+});
+app.addEventListener('dragover', (e) => {
+  const c = e.target.closest && e.target.closest('#photocard');
+  if (c && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) { e.preventDefault(); c.classList.add('drop'); }
+});
+app.addEventListener('dragleave', (e) => { const c = document.getElementById('photocard'); if (c && !c.contains(e.relatedTarget)) c.classList.remove('drop'); });
+app.addEventListener('drop', (e) => {
+  const c = e.target.closest && e.target.closest('#photocard');
+  if (!c) return;
+  e.preventDefault(); c.classList.remove('drop');
+  if (document.getElementById('pfile')) uploadPhotos(e.dataTransfer.files);
+});
 
 function setCard(s) {
   const k = KINDS[s.kind] ? KINDS[s.kind].label : s.kind;
@@ -345,10 +457,10 @@ async function pickView(id) {
   show(topbar() + '<div class="page"><a class="link-btn" href="#/orders">' + ic('back', 18) + 'Orders</a><h1>Who is the order for?</h1><p class="muted">Loading…</p></div>');
   try { state.customers = await api.listCustomers(); } catch (e) { if (id === renderId) errorView(e.message); return; }
   if (id !== renderId) return;
-  state.listMode = 'pick';
+  state.listMode = 'pick'; state.showAllCust = false;
   show(topbar() + '<div class="page"><a class="link-btn" href="#/orders">' + ic('back', 18) + 'Orders</a><h1>Who is the order for?</h1>' +
     '<label class="field search"><span class="sr">Search customers</span>' + ic('search', 18) + '<input id="q" type="search" placeholder="Search by name or phone" autocomplete="off"></label>' +
-    '<div class="list" id="list">' + customerItems(state.customers) + '</div>' +
+    '<div id="list" class="stack">' + customerResults('') + '</div>' +
     '<a class="link-btn" href="#/new" style="align-self:flex-start">+ New customer</a></div>');
 }
 
@@ -562,7 +674,9 @@ async function orderView(id, oid) {
     '<div><h1>' + esc(o.garment) + (ono(o) ? ' <span class="ono">' + ono(o) + '</span>' : '') + '</h1><div class="muted">for ' + esc(cust.name) + (o.due_date ? ' · Due ' + esc(fmtDate(o.due_date)) : ' · No due date') + '</div></div>' +
     (cancelled ? '<div class="banner bad">' + ic('alert', 20) + '<div><b>Cancelled</b> on ' + esc(fmtDate(o.cancelled_at)) + (o.cancel_reason ? '<br><span class="small">' + esc(o.cancel_reason) + '</span>' : '') + '</div></div>'
       : stepper(orderStep(ctx, idx, balance), links)) +
-    progress + (cancelled ? '' : messageCard()) + clothCard + orderMeasures(o, sets) + moneyCard + payForm + editCard + dangerCard + '</div>' + bottomNav('orders'));
+    progress + (cancelled ? '' : messageCard()) + clothCard + photosCard(cancelled) + orderMeasures(o, sets) + moneyCard + payForm + editCard + dangerCard + '</div>' + bottomNav('orders'));
+  photos = [];
+  loadPhotos(id, oid);
 }
 
 /* ---------- measurements ---------- */
@@ -715,6 +829,22 @@ app.addEventListener('click', async (e) => {
     t.disabled = true;
     try { await api.updateOrder(od.oid, { stage_id: target.id }); render(); }
     catch (ex) { t.disabled = false; const el = document.getElementById('err'); if (el) el.textContent = ex.message; }
+  } else if (a === 'showcust' || a === 'hidecust') {
+    state.showAllCust = a === 'showcust';
+    const qi = document.getElementById('q');
+    document.getElementById('list').innerHTML = customerResults(qi ? qi.value : '');
+  } else if (a === 'photoopen') {
+    openPhoto(Number(v));
+  } else if (a === 'photoclose') {
+    closePhoto();
+  } else if (a === 'photoask') {
+    document.getElementById('lbfoot').innerHTML = '<p style="margin:0;color:#fff">Delete this photo for good?</p><div class="row"><button type="button" class="btn" data-action="photoopen" data-v="' + v + '">Keep it</button>' +
+      '<button type="button" class="btn danger fill" data-action="photodel" data-v="' + v + '">' + ic('trash', 18) + 'Yes, delete</button></div>';
+  } else if (a === 'photodel') {
+    const p = photos[Number(v)];
+    t.disabled = true;
+    try { await api.deletePhoto(p); photos = photos.filter((x) => x.id !== p.id); closePhoto(); renderPhotoGrid(); }
+    catch (ex) { t.disabled = false; const f = document.getElementById('lbfoot'); if (f) f.insertAdjacentHTML('afterbegin', '<p style="margin:0;color:#ffd2d2">' + esc(ex.message) + '</p>'); }
   } else if (a === 'clothrecv') {
     t.disabled = true;
     try { await api.updateOrder(od.oid, { cloth_received_at: new Date().toISOString() }); render(); }
@@ -763,11 +893,7 @@ app.addEventListener('input', (e) => {
     }
     document.getElementById('olist').innerHTML = rows.length ? '<div class="list">' + rows.map((o) => orderItem(o, ctx, names)).join('') + '</div>' : empty('search', 'No orders match.');
   } else if (t.id === 'q') {
-    const q = t.value.trim().toLowerCase();
-    const digits = q.replace(/\D/g, '');
-    const list = state.customers.filter((c) => c.name.toLowerCase().includes(q) ||
-      (digits && String(c.phone).replace(/\D/g, '').includes(digits)));
-    document.getElementById('list').innerHTML = customerItems(list);
+    document.getElementById('list').innerHTML = customerResults(t.value);
   } else if (ms && t.dataset.f) {
     (ms.vals[ms.kind] = ms.vals[ms.kind] || {})[t.dataset.f] = t.value;
   } else if (ms && t.dataset.xn != null) {

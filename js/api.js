@@ -127,8 +127,34 @@ async function realApi() {
       check(error, 'Could not update the order.');
     },
     async deleteOrder(id) {
+      const { data: ph } = await sb.from('order_photos').select('path').eq('order_id', id);
       const { error } = await sb.from('orders').delete().eq('id', id);
       check(error, 'Could not delete the order.');
+      if (ph && ph.length) { try { await sb.storage.from('order-photos').remove(ph.map((r) => r.path)); } catch (e) { /* files can be cleaned up later */ } }
+    },
+    async listPhotos(orderId) {
+      const { data, error } = await sb.from('order_photos').select('id, path, created_at').eq('order_id', orderId).order('created_at');
+      check(error, 'Could not load the photos.');
+      const rows = data || [];
+      if (!rows.length) return [];
+      const { data: urls, error: e2 } = await sb.storage.from('order-photos').createSignedUrls(rows.map((r) => r.path), 3600);
+      check(e2, 'Could not load the photos.');
+      const m = {};
+      (urls || []).forEach((u) => { if (u.signedUrl) m[u.path] = u.signedUrl; });
+      return rows.map((r) => ({ id: r.id, path: r.path, created_at: r.created_at, url: m[r.path] || '' })).filter((x) => x.url);
+    },
+    async addPhoto(orderId, blob) {
+      const pid = crypto.randomUUID(), path = shopId + '/' + orderId + '/' + pid + '.jpg';
+      const up = await sb.storage.from('order-photos').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+      check(up.error, 'Could not upload the photo.');
+      const { error } = await sb.from('order_photos').insert({ id: pid, shop_id: shopId, order_id: orderId, path, kind: 'cloth' });
+      if (error) { try { await sb.storage.from('order-photos').remove([path]); } catch (e) { /* ignore */ } }
+      check(error, 'Could not save the photo.');
+    },
+    async deletePhoto(p) {
+      const { error } = await sb.from('order_photos').delete().eq('id', p.id);
+      check(error, 'Could not delete the photo.');
+      try { await sb.storage.from('order-photos').remove([p.path]); } catch (e) { /* ignore */ }
     },
     async listTemplates() {
       const { data, error } = await sb.from('message_templates').select('key, body');
@@ -169,7 +195,7 @@ async function realApi() {
 ---------------------------------------------------------------- */
 function mockApi() {
   let user = null, shop = null, n = 0;
-  const customers = [], sets = [], orders = [], payments = [];
+  const customers = [], sets = [], orders = [], payments = [], photos = [];
   let stages = [];
   const wait = () => new Promise(r => setTimeout(r, 30));
   const id = () => 'mock-' + (++n);
@@ -233,6 +259,9 @@ function mockApi() {
       for (let k = payments.length - 1; k >= 0; k--) if (payments[k].order_id === oid) payments.splice(k, 1);
     },
     async listTemplates() { await wait(); return []; },
+    async listPhotos(oid) { await wait(); return photos.filter((p) => p.order_id === oid).map((p) => Object.assign({}, p)); },
+    async addPhoto(oid, blob) { await wait(); photos.push({ id: id(), order_id: oid, path: 'mock/' + oid, url: URL.createObjectURL(blob), created_at: new Date().toISOString() }); },
+    async deletePhoto(p) { await wait(); const i = photos.findIndex((x) => x.id === p.id); if (i >= 0) photos.splice(i, 1); },
     async getTracking(token) {
       await wait();
       const o = orders.find(x => x.track_token === token);
