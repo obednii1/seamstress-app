@@ -139,7 +139,7 @@ function banner() {
 
 function topbar() {
   return banner() + '<div class="top"><a class="brand" href="#/" aria-label="Home: ' + esc(state.shop.name) + '">' + ic('scissors', 18) + esc(state.shop.name) +
-    '</a><div class="topact"><a class="link-btn" href="#/settings" aria-label="Shop settings">' + ic('gear', 20) + '<span class="hide-s">Settings</span></a><button type="button" class="link-btn" data-action="signout">' + ic('logout', 18) + 'Sign out</button></div></div>';
+    '</a><div class="topact"><a class="icon-btn" href="#/settings" aria-label="Shop settings" title="Settings">' + ic('gear', 22) + '</a><button type="button" class="icon-btn" data-action="signout" aria-label="Sign out" title="Sign out">' + ic('logout', 22) + '</button></div></div>';
 }
 
 function updateCounts(ctx) {
