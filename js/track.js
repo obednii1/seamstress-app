@@ -45,9 +45,9 @@ export function trackingHtml(d) {
     html += '<div class="banner ' + (finished ? 'ok' : 'info') + '">' + tIc(finished ? 'check' : 'scissors', 20) + '<div>' + (finished ? '<b>Collected.</b> Thank you for choosing ' + tEsc(d.shop_name) + '.' : 'Right now: <b>' + tEsc(cur.name) + '</b>') + '</div></div>';
   }
   if (!d.cancelled) {
-    html += '<div class="card"><h2>' + tIc('list') + 'Progress</h2><ol class="stages">' + stages.map((s) =>
+    html += '<details class="card"><summary>' + tIc('list') + 'See all steps</summary><ol class="stages" style="margin-top:12px">' + stages.map((s) =>
       '<li class="' + (s.done ? 'done' : s.current ? 'cur' : '') + '"><span class="dot" aria-hidden="true">' + (s.done ? '✓' : '') + '</span>' + tEsc(s.name) +
-      ((s.done || s.current) && s.date ? ' <span class="small muted">' + tEsc(tDate(s.date)) + '</span>' : '') + '</li>').join('') + '</ol></div>';
+      ((s.done || s.current) && s.date ? ' <span class="small muted">' + tEsc(tDate(s.date)) + '</span>' : '') + '</li>').join('') + '</ol></details>';
   }
   if (d.message) {
     html += '<div class="card"><h2>' + tIc('note') + 'A note from ' + tEsc(d.shop_name) + '</h2><p style="margin:0;white-space:pre-wrap">' + tEsc(d.message) + '</p>' +
