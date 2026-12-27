@@ -1,6 +1,7 @@
 import { createApi } from './api.js';
 import { KINDS, GROUPS, GARMENTS, groupFor, unusual } from './fields.js';
 import { trackingHtml } from './track.js';
+import { makeZip, buildBackupFiles } from './backup.js';
 
 const app = document.getElementById('app');
 const state = { user: null, shop: null, customers: [], newGender: '', listMode: 'customers', showAll: false };
@@ -32,6 +33,7 @@ const ICON = {
   next: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  download: '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   login: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -234,6 +236,7 @@ async function customersView(id) {
   if (id !== renderId) return;
   state.listMode = 'customers'; state.showAllCust = false;
   show(topbar() + '<div class="page has-nav"><div class="head"><h1>Customers</h1><a class="btn small" href="#/new">' + ic('userplus', 18) + 'New customer</a></div>' +
+    backupNudge(state.customers.length > 0) +
     '<label class="field search"><span class="sr">Search customers</span>' + ic('search', 18) + '<input id="q" type="search" placeholder="Search by name or phone" autocomplete="off"></label>' +
     '<div id="list" class="stack">' + customerResults('') + '</div></div>' +
     bottomNav('customers'));
@@ -255,6 +258,62 @@ function newCustomerView() {
     '<button class="btn primary" type="submit" data-next="measure">' + ic('ruler', 18) + 'Save and measure</button></div></form>');
 }
 
+/* ---------- backup ---------- */
+const BK_KEY = 'nachris_last_backup';
+function lastBackup() { try { return localStorage.getItem(BK_KEY) || ''; } catch (e) { return ''; } }
+function daysSince(iso) { return iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : null; }
+function backupAgo() {
+  const d = daysSince(lastBackup());
+  return d === null ? 'No backup has been made on this device yet.' : 'Last backup on this device: ' + (d === 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago') + '.';
+}
+// a gentle reminder on the home screens when it has been a while
+function backupNudge(hasData) {
+  const d = daysSince(lastBackup());
+  if (!hasData || (d !== null && d < 14)) return '';
+  return '<a class="banner info" href="#/settings" style="text-decoration:none;color:inherit">' + ic('alert', 20) + '<div><b>Time for a backup</b><br><span class="small">' +
+    (d === null ? 'No backup has been made yet.' : 'The last one was ' + d + ' days ago.') + ' Tap here, then Download backup.</span></div></a>';
+}
+
+async function runBackup(withPhotos) {
+  const say = (m) => { const e = document.getElementById('bkstat'); if (e) e.textContent = m; };
+  const btn = document.querySelector('[data-action=backup]');
+  if (navigator.onLine === false) { say('No internet connection. Try again when you are back online.'); return; }
+  if (btn) btn.disabled = true;
+  try {
+    say('Collecting your records…');
+    const data = await api.exportAll();
+    data.withPhotos = withPhotos;
+    const when = new Date(), files = buildBackupFiles(data, when);
+    let missed = 0;
+    if (withPhotos && data.order_photos.length) {
+      const ono_ = {}; data.orders.forEach((o) => { ono_[o.id] = String(o.order_no || 0).padStart(4, '0'); });
+      const list = await api.exportPhotos(data.order_photos), count = {};
+      for (let i = 0; i < list.length; i++) {
+        say('Adding photo ' + (i + 1) + ' of ' + list.length + '…');
+        try {
+          if (!list[i].url) throw new Error('no link');
+          const r = await fetch(list[i].url);
+          if (!r.ok) throw new Error('bad answer');
+          const key = ono_[list[i].order_id] || '0000';
+          count[key] = (count[key] || 0) + 1;
+          files.push({ name: 'photos/order-' + key + '/photo-' + count[key] + '.jpg', data: new Uint8Array(await r.arrayBuffer()) });
+        } catch (ex) { missed++; }
+      }
+    }
+    say('Packing the file…');
+    const blob = makeZip(files);
+    const slug = ((data.shop && data.shop.name) || 'shop').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'shop';
+    const name = slug + '-backup-' + when.toISOString().slice(0, 10) + '.zip';
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 4000);
+    try { localStorage.setItem(BK_KEY, when.toISOString()); } catch (e) { /* the reminder just stays on */ }
+    say('Done. Saved as ' + name + ' in your Downloads. ' + (missed ? missed + ' photos could not be added. ' : '') + 'Keep it somewhere safe and private.');
+    const ag = document.getElementById('bkago'); if (ag) ag.textContent = backupAgo();
+  } catch (ex) { say(ex.message || 'The backup did not finish. Try again.'); }
+  if (btn) btn.disabled = false;
+}
+
 function settingsView() {
   const sh = state.shop;
   show(topbar() + '<form class="page" data-form="shop" novalidate>' +
@@ -268,6 +327,11 @@ function settingsView() {
     '<p class="small muted" style="margin:0">This can be a different number from WhatsApp. Only fill it in if the shop takes payments on it.</p>' +
     '<label class="field">' + lab('phone', 'MoMo number (optional)') + '<input id="smomo" type="tel" inputmode="tel" autocomplete="off" placeholder="e.g. 0244123456" value="' + esc(sh.momo_number || '') + '"></label>' +
     '<label class="field">' + lab('user', 'Name registered on the MoMo number') + '<input id="smoname" autocomplete="off" placeholder="As it shows when someone pays" value="' + esc(sh.momo_name || '') + '"></label></div>' +
+    '<div class="card stack"><h2>' + ic('download') + 'Backup</h2>' +
+    '<p class="small muted" style="margin:0">Downloads all your customers, measurements, orders and payments as one file, with spreadsheets you can open in Excel. It holds your customers’ names and phone numbers, so keep it somewhere private.</p>' +
+    '<label class="check"><input type="checkbox" id="bkphotos"> Include cloth photos (a bigger file)</label>' +
+    '<button type="button" class="btn" data-action="backup">' + ic('download', 18) + 'Download backup</button>' +
+    '<div class="small muted" id="bkago">' + esc(backupAgo()) + '</div><div class="small" id="bkstat" role="status"></div></div>' +
     '<div class="err" id="err" role="alert"></div><div class="ok-note" id="saved" role="status" hidden>' + ic('check', 18) + 'Saved</div>' +
     '<div class="bar"><button class="btn primary" type="submit">' + ic('check', 18) + 'Save</button></div></form>');
 }
@@ -458,6 +522,7 @@ async function ordersView(id) {
   show(topbar() + '<div class="page has-nav"><h1>Orders</h1>' +
     (counts.urgent || counts.active ? '<p class="summary">' + (counts.overdue ? '<b class="late">' + counts.overdue + ' overdue</b> · ' : '') +
       (counts.urgent - counts.overdue > 0 ? '<b class="soon">' + (counts.urgent - counts.overdue) + ' due within 3 days</b> · ' : '') + counts.active + ' in progress</p>' : '') +
+    backupNudge(ctx.orders.length > 0) +
     (ctx.orders.length > 3 ? '<label class="field search"><span class="sr">Search orders</span>' + ic('search', 18) + '<input id="oq" type="search" placeholder="Search name, number or tag" autocomplete="off"></label>' : '') +
     '<div class="chips" role="group" aria-label="Show">' +
     '<button type="button" class="chip' + (!state.showAll ? ' on' : '') + '" data-action="showall" data-v="0" aria-pressed="' + !state.showAll + '">In progress</button>' +
@@ -849,6 +914,8 @@ app.addEventListener('click', async (e) => {
     t.disabled = true;
     try { await api.updateOrder(od.oid, { stage_id: target.id }); render(); }
     catch (ex) { t.disabled = false; const el = document.getElementById('err'); if (el) el.textContent = ex.message; }
+  } else if (a === 'backup') {
+    runBackup(!!(document.getElementById('bkphotos') || {}).checked);
   } else if (a === 'rmpending') {
     state.pendingPhotos.splice(Number(v), 1); renderPending();
   } else if (a === 'showcust' || a === 'hidecust') {

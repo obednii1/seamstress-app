@@ -132,6 +132,37 @@ async function realApi() {
       check(error, 'Could not delete the order.');
       if (ph && ph.length) { try { await sb.storage.from('order-photos').remove(ph.map((r) => r.path)); } catch (e) { /* files can be cleaned up later */ } }
     },
+    async exportAll() {
+      const pull = async (table, orderBy) => {
+        const rows = [];
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await sb.from(table).select('*').eq('shop_id', shopId).order(orderBy).range(from, from + 999);
+          check(error, 'Could not read ' + table.replace('_', ' ') + ' for the backup.');
+          rows.push(...(data || []));
+          if (!data || data.length < 1000) break;
+        }
+        return rows;
+      };
+      const out = {};
+      for (const [k, by] of [['customers', 'created_at'], ['measurement_sets', 'created_at'], ['orders', 'created_at'], ['order_stages', 'position'],
+        ['order_events', 'created_at'], ['payments', 'created_at'], ['order_photos', 'created_at'], ['message_templates', 'key']]) out[k] = await pull(k, by);
+      const { data: sh, error } = await sb.from('shops').select('id, name, whatsapp_number, momo_number, momo_name').eq('id', shopId).single();
+      check(error, 'Could not read the shop for the backup.');
+      out.shop = sh;
+      return out;
+    },
+    async exportPhotos(rows) {
+      const out = [];
+      for (let i = 0; i < rows.length; i += 100) {
+        const chunk = rows.slice(i, i + 100);
+        const { data, error } = await sb.storage.from('order-photos').createSignedUrls(chunk.map((r) => r.path), 3600);
+        check(error, 'Could not reach the photos.');
+        const m = {};
+        (data || []).forEach((u) => { if (u.signedUrl) m[u.path] = u.signedUrl; });
+        chunk.forEach((r) => out.push({ order_id: r.order_id, url: m[r.path] || '' }));
+      }
+      return out;
+    },
     async listPhotos(orderId) {
       const { data, error } = await sb.from('order_photos').select('id, path, created_at').eq('order_id', orderId).order('created_at');
       check(error, 'Could not load the photos.');
@@ -259,6 +290,13 @@ function mockApi() {
       for (let k = payments.length - 1; k >= 0; k--) if (payments[k].order_id === oid) payments.splice(k, 1);
     },
     async listTemplates() { await wait(); return []; },
+    async exportAll() {
+      await wait();
+      return { shop: Object.assign({}, shop), customers: customers.map((c) => Object.assign({}, c)), measurement_sets: sets.map((x) => Object.assign({}, x)),
+        orders: orders.map((o) => Object.assign({}, o)), order_stages: stages.map((x) => Object.assign({}, x)), order_events: [], payments: payments.map((x) => Object.assign({}, x)),
+        order_photos: photos.map((p) => ({ id: p.id, order_id: p.order_id, path: p.path, kind: 'cloth' })), message_templates: [] };
+    },
+    async exportPhotos(rows) { await wait(); return rows.map((r) => ({ order_id: r.order_id, url: (photos.find((p) => p.id === r.id) || {}).url || '' })); },
     async listPhotos(oid) { await wait(); return photos.filter((p) => p.order_id === oid).map((p) => Object.assign({}, p)); },
     async addPhoto(oid, blob) { await wait(); photos.push({ id: id(), order_id: oid, path: 'mock/' + oid, url: URL.createObjectURL(blob), created_at: new Date().toISOString() }); },
     async deletePhoto(p) { await wait(); const i = photos.findIndex((x) => x.id === p.id); if (i >= 0) photos.splice(i, 1); },
